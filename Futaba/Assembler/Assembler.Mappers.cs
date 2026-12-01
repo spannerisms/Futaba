@@ -52,14 +52,14 @@ partial class Assembler {
 		return size >= MinRomSize && size <= MaxRomSize;
 	}
 
-	private bool TestOffsetBounds(int offset) {
+	private bool TestNewOffset(int offset) {
 		if ((uint) offset > MaxRomSize) {
 			Error("This is very out of bounds.");
 			return false;
 		}
 
 		if (offset > CurrentRomSize) {
-			return ResizeRom(offset);
+			return TryToResize(offset);
 		}
 
 		return true;

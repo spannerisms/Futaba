@@ -285,7 +285,7 @@ unsafe partial class Assembler {
 				void WriteString(string str, SnesEncoder encoder) {
 					int len = str.Length * size;
 
-					if (TestOffsetBounds(pile.PileOffset + len)) {
+					if (TestNewOffset(pile.PileOffset + len)) {
 						InsertEncodedString(pile.PileOffset, size, str, encoder);
 						AdvancePile(len);
 					}
@@ -364,7 +364,7 @@ unsafe partial class Assembler {
 			void WriteString(string str, SnesEncoder encoder) {
 				int len = str.Length * size;
 
-				if (TestOffsetBounds(plopOffset + len)) {
+				if (TestNewOffset(plopOffset + len)) {
 					InsertEncodedString(plopOffset, size, str, encoder);
 					AdvancePile(len);
 				}

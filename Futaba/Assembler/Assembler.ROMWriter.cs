@@ -310,7 +310,7 @@ unsafe partial class Assembler {
 	}
 
 	private void WriteData(int offset, IExpressionReturn val, int size) {
-		if (TestOffsetBounds(offset + size)) {
+		if (TestNewOffset(offset + size)) {
 			if (val.NeedsRequest) {
 				CreateSimpleRequest(val, offset, size);
 
@@ -341,7 +341,7 @@ unsafe partial class Assembler {
 	}
 
 	private void WriteData(int offset, int value, int size) {
-		if (TestOffsetBounds(offset + size)) {
+		if (TestNewOffset(offset + size)) {
 			byte* wrTemp = _romPtr + offset;
 
 			switch (size) {
@@ -803,7 +803,7 @@ unsafe partial class Assembler {
 	#endregion
 
 	internal bool TryAdvanceProgramCounter(int step) {
-		if (!TestOffsetBounds(_offset + step)) {
+		if (!TestNewOffset(_offset + step)) {
 			if (!_shutUpAboutAddresses) {
 				Error("The program counter has escaped the valid ROM region.");
 				_shutUpAboutAddresses = true;
@@ -846,7 +846,7 @@ unsafe partial class Assembler {
 		}
 
 		if (AddressIsRom(addr)) {
-			if (TestOffsetBounds(offset)) {
+			if (TestNewOffset(offset)) {
 				AdjustPC(addr);
 				_offset = offset;
 				_pcPtr = _romPtr + offset;
