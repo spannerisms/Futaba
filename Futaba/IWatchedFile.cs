@@ -14,8 +14,6 @@ internal interface IWatchedFile : IDisposable {
 
 	public string? DirectoryName { get; }
 
-	public bool WasUsed { get; set; }
-
 	public SafeFileHandle? Handle { get; }
 
 	public DateTime LastLoaded { get; }
@@ -23,6 +21,9 @@ internal interface IWatchedFile : IDisposable {
 	public string? Error { get; }
 
 	public WatcherChangeTypes Change { get; set; }
+
+	public bool WasUsed { get; set; }
+	public bool Disposed { get; }
 
 	public abstract void Refresh();
 

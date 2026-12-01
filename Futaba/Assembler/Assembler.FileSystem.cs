@@ -20,6 +20,7 @@ partial class Assembler {
 		if (watcher is null) {
 			watcher = new(directoryName);
 			watcher.SourceChange += RaiseSourceChangeEvent;
+
 		} else {
 			watcher.Enabled = true;
 		}
@@ -43,6 +44,10 @@ partial class Assembler {
 		where T : class, IWatchedFile, IWatchedFileFactory<T> {
 
 		if (TryGetFileName(path, out var fullPath)) {
+			//
+			// This adds the disposable instance to a tracking dictionary.
+			// It does not need to enter a watcher to be disposed of.
+			//
 			ref T? fileRef = ref CollectionsMarshal.GetValueRefOrAddDefault(dictionary, fullPath, out _);
 
 			if (fileRef is not null) {
@@ -100,6 +105,24 @@ partial class Assembler {
 			Error("Unable to find current directory.");
 			filePath = null;
 			return false;
+		}
+	}
+
+	private void ClearWatchedFiles<T>(Dictionary<string, T> dictionary) where T : IWatchedFile {
+		_unusedFiles.Clear();
+
+		foreach (var (fileName, fileObj) in dictionary) {
+			if (fileObj.WasUsed) {
+				fileObj.WasUsed = false;
+
+			} else {
+				fileObj.Dispose();
+				_unusedFiles.Add(fileName);
+			}
+		}
+
+		foreach (string filename in _unusedFiles) {
+			dictionary.Remove(filename);
 		}
 	}
 }

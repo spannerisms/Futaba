@@ -26,6 +26,7 @@ unsafe partial class Assembler {
 			// clear file watchers
 			_processedEvent = true;
 
+			// TODO consider tracking how many consecutive runs a watcher is unused for then disposing of it
 			foreach (FileWatcher watcher in _watchedFiles.Values) {
 				if (watcher.IsEmpty) {
 					watcher.Enabled = false;
@@ -129,23 +130,19 @@ unsafe partial class Assembler {
 
 			_currentSourceObject = SourceFile.Empty;
 
-			foreach (var (fileName, fileObj) in _loadedFiles) {
-				if (fileObj?.WasUsed ?? false) {
-					fileObj.WasUsed = false;
-				} else {
-					fileObj?.Dispose();
-					_loadedFiles.Remove(fileName);
-				}
-			}
+			//
+			// Tag all files as not being used
+			// Dispose of and remove entries that didn't get reused.
+			//
 
-			foreach (var (fileName, fileObj) in _loadedBinaries) {
-				if (fileObj.WasUsed) {
-					fileObj.WasUsed = false;
-				} else {
-					fileObj.Dispose();
-					_loadedBinaries.Remove(fileName);
-				}
-			}
+			ClearWatchedFiles(_loadedFiles);
+			ClearWatchedFiles(_loadedBinaries);
+
+			_unusedFiles.Clear();
+
+			//
+			// misc.
+			//
 
 			foreach (var srcObj in _loadedSourceObjects) {
 				srcObj?.Dispose();

@@ -55,8 +55,6 @@ internal enum BreakpointTriggers {
 	Read = 1,
 	Write = 2,
 	Execute = 4,
-
-	RWX = Read | Write | Execute
 }
 
 internal enum BreakpointInserts {

@@ -9,11 +9,12 @@ internal unsafe sealed class SourceBinary : IWatchedFile, IWatchedFileFactory<So
 	public string? DirectoryName { get; }
 	public SafeFileHandle? Handle { get; private set; }
 	public DateTime LastLoaded { get; private set; } = default;
-	public int Length { get; private set; }
 	public WatcherChangeTypes Change { get; set; }
+	public int Length { get; private set; }
 	public bool WasUsed { get; set; } = false;
 	private bool _disposed = false;
 	private bool _allocated = false;
+	bool IWatchedFile.Disposed => _disposed;
 
 	private SourceBinary(string path, SafeFileHandle? handle) {
 		Handle = handle;
@@ -142,6 +143,8 @@ internal unsafe sealed class SourceBinary : IWatchedFile, IWatchedFileFactory<So
 
 		Handle = null;
 
-		NativeMemory.AlignedFree(_allocBlock);
+		if (_allocBlock != default) {
+			NativeMemory.AlignedFree(_allocBlock);
+		}
 	}
 }

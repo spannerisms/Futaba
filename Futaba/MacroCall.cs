@@ -91,9 +91,9 @@ internal unsafe sealed class MacroCall {
 		internal MacroInvocation(MacroCall macroType, string body, string name, SourceLine callSite) {
 			int bufferLen = body.Length;
 
-			AllocBlock = Allocate(bufferLen);
+			_allocBlock = Allocate(bufferLen);
 
-			SourceStart = AllocBlock + BufferPadding;
+			SourceStart = _allocBlock + BufferPadding;
 
 			body.AsSpan().CopyTo(new(SourceStart, body.Length));
 

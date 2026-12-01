@@ -2,15 +2,17 @@
 
 internal sealed class FileWatcher : IDisposable {
 	private readonly Dictionary<string, IWatchedFile?> _files = [];
-	public string DirectoryPath { get; }
 	private readonly FileSystemWatcher _watcher;
-	private bool _disposed;
+
+	public string DirectoryPath { get; }
+
 	public bool IsEmpty => _files.Count is 0;
 
 	public bool Enabled {
 		get => _watcher.EnableRaisingEvents;
 		set => _watcher.EnableRaisingEvents = value;
 	}
+	private bool _disposed;
 
 	public FileWatcher(string directory) {
 		DirectoryPath = directory;
@@ -35,8 +37,18 @@ internal sealed class FileWatcher : IDisposable {
 	}
 
 	private void Strobe(string path, FileSystemEventArgs e) {
-		if (_files.TryGetValue(path, out var file)) {
-			file?.Change = e.ChangeType;
+		ref var file = ref CollectionsMarshal.GetValueRefOrAddDefault(_files, path, out bool found);
+
+		if (found) {
+			if (file is not null) {
+				if (file.Disposed) {
+					file = null;
+
+				} else {
+					file.Change = e.ChangeType;
+				}
+			}
+
 			_filesChanged?.Invoke(this, e);
 		}
 	}
@@ -93,6 +105,11 @@ internal sealed class FileWatcher : IDisposable {
 		}
 	}
 
+	//
+	// Don't dispose when clearing.
+	// The Assembly that owns this instance
+	// is expected to take care of disposal.
+	// 
 	public void Clear() {
 		_files.Clear();
 	}

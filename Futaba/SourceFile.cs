@@ -7,21 +7,17 @@ namespace Futaba;
 /// </summary>
 internal unsafe sealed class SourceFile : SourceObject, IWatchedFile, IWatchedFileFactory<SourceFile> {
 	public SafeFileHandle? Handle { get; private set; }
-
 	public string FileName { get; }
 	internal string ShortName { get; init; }
 	public override string ObjectName => ShortName;
 	public override string? DirectoryName { get; }
-
 	public DateTime LastLoaded { get; private set; } = default;
-
 	public string? Error { get; private set; } = null;
-
 	public int Length { get; private set; } = 0;
 	public WatcherChangeTypes Change { get; set; }
-
 	public bool WasUsed { get; set; } = false;
 	internal override SourceObjectType SourceType => SourceObjectType.SourceFile;
+	bool IWatchedFile.Disposed => _disposed;
 
 	/// <summary>
 	/// Creates a new source file container.
@@ -85,19 +81,19 @@ internal unsafe sealed class SourceFile : SourceObject, IWatchedFile, IWatchedFi
 
 					int bufferLen = length + (BufferPadding * 2);
 
-					if (AllocBlock == default) {
-						AllocBlock = NativeMemory.AllocNice<char>(bufferLen);
+					if (_allocBlock == default) {
+						_allocBlock = NativeMemory.AllocNice<char>(bufferLen);
 
 					} else {
-						AllocBlock = NativeMemory.ReAllocNice(AllocBlock, bufferLen);
+						_allocBlock = NativeMemory.ReAllocNice(_allocBlock, bufferLen);
 					}
 
-					SourceStart = AllocBlock + BufferPadding;
+					SourceStart = _allocBlock + BufferPadding;
 
-					SourceEnd = SourceStart + ftext.Read(new Span<char>(SourceStart, length));
+					Length = ftext.Read(new Span<char>(SourceStart, length));
+					SourceEnd = SourceStart + Length;
 
 					ApplyPadding();
-					Length = (int) (SourceEnd - SourceStart);
 					Error = null;
 
 					return;
@@ -111,9 +107,9 @@ internal unsafe sealed class SourceFile : SourceObject, IWatchedFile, IWatchedFi
 			}
 		}
 
-		NativeMemory.AlignedFree(AllocBlock);
+		NativeMemory.AlignedFree(_allocBlock);
 
-		AllocBlock = default;
+		_allocBlock = default;
 		SourceStart = default;
 		SourceEnd = default;
 

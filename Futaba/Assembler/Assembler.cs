@@ -8,6 +8,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 	public static Version Version => FutabaApp.Version;
 
 	#region Private fields
+
 	private SnesArchitecture _architecture = SnesArchitecture.WDC65816;
 
 	private SnesEncoder _currentEncoder = SnesEncoder.ASCII;
@@ -15,6 +16,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 
 	private Dictionary<string, SourceFile> _loadedFiles = new(32);
 	private Dictionary<string, SourceBinary> _loadedBinaries = new(32);
+	private List<string> _unusedFiles = new(32);
 	private List<SourceObject> _loadedSourceObjects = new(32);
 
 	private int _nextAllocBlockStart = -1;
@@ -22,7 +24,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 
 	private BreakpointsControl _bpControl = BreakpointsControl.Off;
 	private BreakpointInserts _defaultBpInsert = BreakpointInserts.Nothing;
-	private BreakpointTriggers _defaultBpTriggers = BreakpointTriggers.RWX;
+	private BreakpointTriggers _defaultBpTriggers = BreakpointTriggers.Read | BreakpointTriggers.Write | BreakpointTriggers.Execute;
 
 	private FileSystemEventHandler? _filesChanged;
 	private bool _processedEvent = true; // Prevents more than one event from firing.
