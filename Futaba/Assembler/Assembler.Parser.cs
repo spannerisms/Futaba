@@ -19,11 +19,6 @@ unsafe partial class Assembler {
 	private int _sourceLine = 0;
 	private ContextMode _context = ContextMode.Code;
 
-	private enum ContextMode {
-		Code,
-		Allocation
-	}
-
 	private void TryAssembly() {
 		try {
 			Busy = true;
@@ -616,7 +611,7 @@ unsafe partial class Assembler {
 			case WARN:
 				if (TryGetPrintContents(out contents)) {
 					if (_errorsToConsole) {
-						Console.ForegroundColor = ConsoleColor.DarkYellow;
+						Console.ForegroundColor = WarningColor;
 					}
 
 					ErrorOut.Write(CurrentSourceLine);
@@ -636,7 +631,7 @@ unsafe partial class Assembler {
 			case ERROR:
 				if (TryGetPrintContents(out contents)) {
 					if (_errorsToConsole) {
-						Console.ForegroundColor = ConsoleColor.Red;
+						Console.ForegroundColor = ErrorColor;
 					}
 
 					ErrorOut.Write(CurrentSourceLine);
@@ -721,8 +716,12 @@ unsafe partial class Assembler {
 
 		if ((_previousState?.Depth ?? 0) >= MaxChain) {
 			string errorText = $"The maximum number ({MaxChain}) of nested or chained assembly objects has been hit.";
-			Error(errorText);
-			throw new InvalidOperationException(errorText);
+
+			// need to call this specific method,
+			// because we don't want to increment errors only to have it throw a max errors exception
+			ErrorOutWrite(ErrorText, errorText, null, CurrentSourceLine, ErrorColor);
+
+			throw new AssemblyAbortedException(errorText, AbortReason.RecursionLimit);
 		}
 
 		_previousState = new(_currentSourceObject, _reading, _sourceLine, _scopeChain, _previousState);
@@ -759,6 +758,11 @@ unsafe partial class Assembler {
 		} else {
 			return false;
 		}
+	}
+
+	private enum ContextMode {
+		Code,
+		Allocation
 	}
 
 	private abstract class ScopeLink(ScopeLink? parent) {

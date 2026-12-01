@@ -1,8 +1,5 @@
 ﻿namespace Futaba;
 
-/// <summary>
-/// 
-/// </summary>
 internal unsafe readonly struct SourceLine {
 	public readonly char* Start;
 	public readonly SourceObject Source;

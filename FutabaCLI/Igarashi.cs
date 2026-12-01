@@ -331,7 +331,7 @@ internal static partial class Igarashi {
 			Notice(StartedAssembly);
 
 			long started = Stopwatch.GetTimestamp();
-			assembler.AssembleFile(outputFile);
+			assembler.AssembleToFile(outputFile);
 			long finished = Stopwatch.GetTimestamp();
 
 			Notice(FinishedAssembly);
@@ -442,8 +442,11 @@ internal static partial class Igarashi {
 		using ManifestContainer manifest = ManifestContainer.TryCreate(manifestFile);
 		_manifestWaiter.Subscribe(manifest);
 
+		byte[] output = [];
+
 		do {
-			retcode = AssembleOne(manifest);
+			retcode = AssembleOne(manifest, ref output);
+
 			DrainKeyBuffer();
 
 			if (manifest.Incremental) {
@@ -459,7 +462,7 @@ internal static partial class Igarashi {
 					break;
 				}
 
-				Thread.Sleep(200); // give files a moment to calm down
+				Thread.Sleep(100); // give files a moment to calm down
 
 				redoAssembly = true;
 
@@ -505,7 +508,7 @@ internal static partial class Igarashi {
 		_manifestWaiter.Unsubscribe(manifest);
 		return retcode;
 
-		int AssembleOne(ManifestContainer manifest) {
+		int AssembleOne(ManifestContainer manifest, ref byte[] rom) {
 			Assembler? assembler = null;
 
 			try {
@@ -522,7 +525,7 @@ internal static partial class Igarashi {
 				Notice(StartedAssembly);
 
 				long started = Stopwatch.GetTimestamp();
-				byte[] rom = assembler.Assemble();
+				assembler.Assemble(ref rom);
 				long finished = Stopwatch.GetTimestamp();
 
 				_manifestWaiter.Reset();

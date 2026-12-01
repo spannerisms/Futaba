@@ -36,6 +36,9 @@ partial class Assembler {
 		_filesChanged?.Invoke(this, e);
 	}
 
+	/// <remarks>
+	/// <see cref="TryAssembly"/> <see langword="finally"/> handles all necessary file disposal
+	/// </remarks>
 	private bool TryGetWatchedFile<T>(Dictionary<string, T> dictionary, string path, [NotNullWhen(true)] out T? file)
 		where T : class, IWatchedFile, IWatchedFileFactory<T> {
 
@@ -99,5 +102,4 @@ partial class Assembler {
 			return false;
 		}
 	}
-
 }

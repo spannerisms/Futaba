@@ -228,8 +228,6 @@ public unsafe abstract partial class Assembler : IDisposable {
 		_timePtr = default;
 		_pcPtr = default;
 
-		_offset = 0;
-
 		InitialRomSize = MinRomSize;
 	}
 
@@ -245,6 +243,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 	/// </remarks>
 	/// <returns>A new <see langword="byte"/> array containing the assembled machine code.</returns>
 	/// <inheritdoc cref="ThrowIfAssembling()" path="/exception"/>
+	/// <exception cref="AssemblyAbortedException">If the assembler needs to fail fast.</exception>
 	public byte[] Assemble() {
 		ThrowIfAssembling();
 
@@ -259,11 +258,40 @@ public unsafe abstract partial class Assembler : IDisposable {
 	}
 
 	/// <summary>
+	/// Starts assembly beginning at this instance's designated entry point.
+	/// Assembly output is written to <paramref name="destination"/>,
+	/// resizing it if necessary.
+	/// <para>
+	/// Prefer this method when you have a stable or restricted size.
+	/// </para>
+	/// </summary>
+	/// <inheritdoc cref="Assemble()" path="//remarks|//exception"/>
+	public void Assemble(ref byte[] destination) {
+		ThrowIfAssembling();
+
+		try {
+			TryAssembly();
+
+			ReadOnlySpan<byte> romSpan = new(_romPtr, CurrentRomSize);
+
+			if (romSpan.Length != destination.Length) {
+				destination = [.. romSpan];
+
+			} else {
+				romSpan.CopyTo(destination);
+			}
+
+		} finally {
+			DeallocRomBuffer();
+		}
+	}
+
+	/// <summary>
 	/// Starts assembly beginning at the designated entry point.
 	/// Data is written directly to the file specified.
 	/// </summary>
 	/// <inheritdoc cref="Assemble()" path="//remarks|//exception"/>
-	public void AssembleFile(string outputFilePath) {
+	public void AssembleToFile(string outputFilePath) {
 		ThrowIfAssembling();
 
 		try {
@@ -273,7 +301,6 @@ public unsafe abstract partial class Assembler : IDisposable {
 
 			stream.Position = 0;
 			stream.SetLength(0);
-
 			stream.Write(new ReadOnlySpan<byte>(_romPtr, CurrentRomSize));
 			stream.Flush(true);
 
@@ -282,9 +309,31 @@ public unsafe abstract partial class Assembler : IDisposable {
 		}
 	}
 
-	/// <inheritdoc cref="AssembleFile(string)"/>
-	public void AssembleFile(FileInfo outputFile) {
-		AssembleFile(outputFile.FullName);
+	/// <inheritdoc cref="AssembleToFile(string)"/>
+	public void AssembleToFile(FileInfo outputFile) {
+		AssembleToFile(outputFile.FullName);
+	}
+
+	/// <summary>
+	/// Starts assembly beginning at the designated entry point.
+	/// Data is written directly to the given stream.
+	/// </summary>
+	/// <inheritdoc cref="Assemble()" path="//remarks|//exception"/>
+	public void AssembleToStream(Stream stream) {
+		ThrowIfAssembling();
+
+		try {
+			TryAssembly();
+
+			stream.Position = 0;
+			stream.SetLength(0);
+
+			stream.Write(new ReadOnlySpan<byte>(_romPtr, CurrentRomSize));
+			stream.Flush();
+
+		} finally {
+			DeallocRomBuffer();
+		}
 	}
 
 	/// <remarks>

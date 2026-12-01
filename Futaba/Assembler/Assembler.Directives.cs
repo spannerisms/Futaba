@@ -478,8 +478,6 @@ unsafe partial class Assembler {
 					if (*pcheck is ']') {
 						var splitter = new StringSplitter(pread + 1, pcheck);
 
-						OperandString rangeR;
-
 						StringSplitResult resL = splitter.GetNextDoubleChar(':', out OperandString rangeL);
 
 						if (resL is StringSplitResult.Invalid) {
@@ -492,7 +490,7 @@ unsafe partial class Assembler {
 							continue;
 						}
 
-						StringSplitResult resR = splitter.GetNextDoubleChar(':', out rangeR);
+						StringSplitResult resR = splitter.GetNextDoubleChar(':', out OperandString rangeR);
 
 						if (resL is StringSplitResult.Invalid) {
 							Error(MsgInfo.InvalidFileRange);

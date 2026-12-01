@@ -7,6 +7,9 @@ partial class Assembler {
 	const string ErrorText = " ERROR: ";
 	const string WarningText = " WARNING: ";
 
+	internal const ConsoleColor ErrorColor = ConsoleColor.Red;
+	internal const ConsoleColor WarningColor = ConsoleColor.DarkYellow;
+
 	[StackTraceHidden]
 	internal void IncrementWarnings() {
 		if (WarningsAreErrors) {
@@ -25,7 +28,7 @@ partial class Assembler {
 		[DoesNotReturn]
 		[StackTraceHidden]
 		static void TooManyErrors() {
-			throw new InvalidOperationException("Too many errors occurred. Assembly has been aborted.");
+			throw new AssemblyAbortedException("Too many errors occurred. Assembly has been aborted.", AbortReason.TooManyErrors);
 		}
 	}
 
@@ -39,12 +42,12 @@ partial class Assembler {
 	internal void Warning(string message, SourceLine srcLine) => Warning(message, null, srcLine);
 
 	internal void Error(string message, string? details, SourceLine srcLine) {
-		ErrorOutWrite(ErrorText, message, details, srcLine, ConsoleColor.Red);
+		ErrorOutWrite(ErrorText, message, details, srcLine, ErrorColor);
 		IncrementErrors();
 	}
 
 	internal void Warning(string message, string? details, SourceLine srcLine) {
-		ErrorOutWrite(WarningText, message, details, srcLine, ConsoleColor.DarkYellow);
+		ErrorOutWrite(WarningText, message, details, srcLine, WarningColor);
 		IncrementWarnings();
 	}
 
