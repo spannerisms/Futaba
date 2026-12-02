@@ -56,7 +56,7 @@ internal static class SnesHelpers {
 
 		if (address is >= 0x80_0000 and < 0xC0_0000) {
 			if ((address & 0x8000) is not 0) {
-				return LoromToOffset(address & 0x7F_FFFF) + MmcBankingSize;
+				return LoromToOffset(address & 0x7F_FFFF) + (MmcBankingSize * 2);
 			} else {
 				return -1;
 			}
