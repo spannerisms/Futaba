@@ -187,8 +187,20 @@ internal static class SnesHelpers {
 	}
 
 	internal static byte GetHeaderSizeByte(int value) {
-		return (byte) System.Numerics.BitOperations.Log2(
-			System.Numerics.BitOperations.RoundUpToPowerOf2((uint) value));
+		// special case zero
+		// technically this is wrong for rom size?
+		// but that's prevented by other guards
+		if (value is 0) {
+			return 0;
+		}
+
+		int byteExponent = System.Numerics.BitOperations.Log2(System.Numerics.BitOperations.RoundUpToPowerOf2((uint) value));
+
+		// byteExponent holds the power of 2 for bytes
+		// -10 to make it kilobytes
+		// that's same as dividing by 1024 (2^10) per the rules of logarithms
+		// fall back to 1 for minimum size if too small
+		return (byte) int.Max(byteExponent - 10, 1);
 	}
 
 	internal static (bool Valid, int Distance) TestGetBranchDistance(int location, int target) {
