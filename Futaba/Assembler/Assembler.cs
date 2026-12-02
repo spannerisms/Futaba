@@ -27,7 +27,6 @@ public unsafe abstract partial class Assembler : IDisposable {
 	private BreakpointTriggers _defaultBpTriggers = BreakpointTriggers.Read | BreakpointTriggers.Write | BreakpointTriggers.Execute;
 
 	private FileSystemEventHandler? _filesChanged;
-	private bool _processedEvent = true; // Prevents more than one event from firing.
 	private bool _disposed = false;
 	private Dictionary<string, FileWatcher> _watchedFiles = [];
 

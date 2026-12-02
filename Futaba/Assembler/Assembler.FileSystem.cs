@@ -2,7 +2,8 @@
 
 partial class Assembler {
 	/// <summary>
-	/// Occurs when a change is discovered in any source file.
+	/// Occurs when any change is discovered in any source file.
+	/// Multiple events may be fired per assembly.
 	/// </summary>
 	public event FileSystemEventHandler? SourceChange {
 		add => _filesChanged += value;
@@ -29,11 +30,10 @@ partial class Assembler {
 	}
 
 	private void RaiseSourceChangeEvent(object sender, FileSystemEventArgs e) {
-		if (_disposed || _processedEvent) {
+		if (_disposed) {
 			return;
 		}
 
-		_processedEvent = true;
 		_filesChanged?.Invoke(this, e);
 	}
 

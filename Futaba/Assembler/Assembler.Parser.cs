@@ -24,7 +24,6 @@ unsafe partial class Assembler {
 			Busy = true;
 
 			// clear file watchers
-			_processedEvent = true;
 
 			// TODO consider tracking how many consecutive runs a watcher is unused for then disposing of it
 			foreach (FileWatcher watcher in _watchedFiles.Values) {
@@ -34,8 +33,6 @@ unsafe partial class Assembler {
 					watcher.Clear();
 				}
 			}
-
-			_processedEvent = false;
 
 			MessageOut.Reset();
 			ErrorOut.Reset();

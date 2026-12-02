@@ -357,48 +357,41 @@ internal static partial class Igarashi {
 
 	private class IncrementalManifestWaiter {
 		private readonly ManualResetEventSlim _manifestWait = new (false);
-
 		public bool PressedEscape { get; private set; }
-
-		public bool CodeChanged { get; private set; }
-
-		private bool Abort = false;
 
 		public void Wait() {
 			PressedEscape = false;
 			DrainKeyBuffer();
 
-			// TODO create a more robust debounce that waits for all files to stop
-			while (!_manifestWait.Wait(50)) {
+			long lastChange = Stopwatch.GetTimestamp();
+
+			bool anyChange = false;
+
+			while (true) {
+				_manifestWait.Wait(50);
+
 				while (Console.KeyAvailable) {
 					if (Console.ReadKey(true).Key is ConsoleKey.Escape) {
 						PressedEscape = true;
 						return;
 					}
 				}
+
+				long waited = Stopwatch.GetTimestamp();
+
+				if (_manifestWait.IsSet) {
+					anyChange = true;
+					_manifestWait.Reset();
+					lastChange = Stopwatch.GetTimestamp();
+				}
+
+				if (anyChange && Stopwatch.GetElapsedTime(lastChange, waited).TotalMilliseconds >= 175) {
+					return;
+				}
 			}
-		}
-
-		public void Reset() {
-			PressedEscape = false;
-			CodeChanged = false;
-			Abort = false;
-			_manifestWait.Reset();
-
-			DrainKeyBuffer();
 		}
 
 		private void SomethingChanged(object source, FileSystemEventArgs e) {
-			if (Abort) {
-				return;
-			}
-			CodeChanged = true;
-			_manifestWait.Set();
-		}
-
-		private void EscapePressed(object source, FileSystemEventArgs e) {
-			PressedEscape = true;
-			Abort = true;
 			_manifestWait.Set();
 		}
 
@@ -437,8 +430,6 @@ internal static partial class Igarashi {
 			Directory.SetCurrentDirectory(dir);
 		}
 
-		_manifestWaiter.Reset();
-
 		using ManifestContainer manifest = ManifestContainer.TryCreate(manifestFile);
 		_manifestWaiter.Subscribe(manifest);
 
@@ -461,8 +452,6 @@ internal static partial class Igarashi {
 				if (_manifestWaiter.PressedEscape) {
 					break;
 				}
-
-				Thread.Sleep(100); // give files a moment to calm down
 
 				redoAssembly = true;
 
@@ -528,7 +517,6 @@ internal static partial class Igarashi {
 				assembler.Assemble(ref rom);
 				long finished = Stopwatch.GetTimestamp();
 
-				_manifestWaiter.Reset();
 				Notice(FinishedAssembly);
 
 				if (showTimer) {

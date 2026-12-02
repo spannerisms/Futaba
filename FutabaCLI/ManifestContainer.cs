@@ -18,7 +18,6 @@ internal sealed class ManifestContainer : ManifestFile {
 
 	private bool _assemblerNeedsUpdating = true;
 	private bool _assemblerIsSeeded = false;
-	private bool _firedChange;
 
 	private readonly Dictionary<string, ArgInfo> _manifestArguments = [];
 	private readonly Dictionary<string, Variable> _variables = [];
@@ -96,10 +95,7 @@ internal sealed class ManifestContainer : ManifestFile {
 	} = null;
 
 	private void SomethingChanged(object source, FileSystemEventArgs e) {
-		if (Incremental && !_firedChange) {
-			_firedChange = true;
-			_filesChanged?.Invoke(this, e);
-		}
+		_filesChanged?.Invoke(this, e);
 	}
 
 	private readonly ManifestWatcher? _myWatcher;
@@ -301,8 +297,6 @@ internal sealed class ManifestContainer : ManifestFile {
 	}
 
 	internal void Configure() {
-		_firedChange = false;
-
 		try {
 			if (ManifestGood && _assemblerNeedsUpdating) {
 				PrepAssembler();
