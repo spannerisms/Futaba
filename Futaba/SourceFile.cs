@@ -57,23 +57,24 @@ internal unsafe sealed class SourceFile : SourceObject, IWatchedFile, IWatchedFi
 		} else {
 			bool reload;
 
+			DateTime lastLoad = File.GetLastWriteTimeUtc(newHandle);
+
 			if (!ReferenceEquals(newHandle, Handle)) {
 				reload = true;
 				Handle?.Dispose();
 				Handle = newHandle;
 
 			} else {
-				reload = LastLoaded != File.GetLastWriteTimeUtc(newHandle);
+				reload = LastLoaded != lastLoad;
 			}
 
 			Change = default;
 
 			if (reload) {
-				LastLoaded = File.GetLastWriteTimeUtc(newHandle);
-
 				try {
-					var fstream = new FileStream(newHandle, FileAccess.Read);
-					var ftext = new StreamReader(fstream);
+					SafeFileHandle wrapper = new(newHandle.DangerousGetHandle(), false);
+					using FileStream fstream = new(wrapper, FileAccess.Read);
+					using StreamReader ftext = new(fstream);
 
 					fstream.Position = 0;
 
@@ -95,7 +96,7 @@ internal unsafe sealed class SourceFile : SourceObject, IWatchedFile, IWatchedFi
 
 					ApplyPadding();
 					Error = null;
-
+					LastLoaded = lastLoad;
 					return;
 
 				} catch (Exception e) when (e is IOException or UnauthorizedAccessException) {

@@ -41,15 +41,15 @@ internal unsafe abstract class SourceObject : IDisposable {
 	protected virtual void Dispose(bool disposing) {
 		if (_disposed) return;
 
+		if (_allocBlock != default) {
+			NativeMemory.AlignedFree(_allocBlock);
+		}
+
 		if (disposing) {
 			DisposeResources();
 		}
 
 		_disposed = true;
-
-		if (_allocBlock != default) {
-			NativeMemory.AlignedFree(_allocBlock);
-		}
 	}
 
 	protected abstract void DisposeResources();

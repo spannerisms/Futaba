@@ -31,7 +31,7 @@ internal sealed class ManifestContainer : ManifestFile {
 	public bool Incremental { get; private set; }
 
 	// TODO use a different container for this (since they're written to and that breaks tracking)
-	private LoadedItem<StreamWriter>? StdOut {
+	private ManifestTextStream? StdOut {
 		get;
 		set {
 			if (ReferenceEquals(field, value)) return;
@@ -40,7 +40,7 @@ internal sealed class ManifestContainer : ManifestFile {
 		}
 	} = null;
 
-	private LoadedItem<StreamWriter>? ErrOut {
+	private ManifestTextStream? ErrOut {
 		get;
 		set {
 			if (ReferenceEquals(field, value)) return;
@@ -140,11 +140,18 @@ internal sealed class ManifestContainer : ManifestFile {
 			DiffRomFile = null;
 		}
 
+		if (StdOut is null) {
+
+		}
+
+		Assembler.MessageOut = StdOut?.GetWriter() ?? Console.Out;
+		Assembler.ErrorOut = ErrOut?.GetWriter() ?? Console.Error;
+
 		bool needsReload;
 
-		if (TryGetBinaryFile("base", out var baseRomFile, out HandleRevalidation result)) {
+		if (TryGetBinaryFile("base", out var baseRomFile, out FileRefreshResult result)) {
 			BaseRomFile = baseRomFile;
-			needsReload = result is not HandleRevalidation.Unchanged;
+			needsReload = result is not FileRefreshResult.Unchanged;
 		} else {
 			needsReload = BaseRomFile is not null;
 			BaseRomFile = null;
@@ -515,35 +522,20 @@ internal sealed class ManifestContainer : ManifestFile {
 		}
 		Assembler.OverflowAction = overflowAction;
 
-		if (TryGetFileInfo("stdout", out var stdoutGet, out int stdoutLine)) {
-			if (StdOut?.Reload(stdoutGet) ?? true) {
-				try {
-					StdOut = new(stdoutGet.FullName, new(Helpers.WaitForAndCreateStream(stdoutGet)));
-				} catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-					StdOut = null;
-					ProblemLoadingFile(e, stdoutLine);
-				}
-			}
+		if (TryGetTextStream("stdout", StdOut, out var stdoutGet)) {
+			StdOut = stdoutGet;
+
 		} else {
 			StdOut = null;
 		}
 
-		Assembler.MessageOut = StdOut?.Item ?? Console.Out;
+		if (TryGetTextStream("errorout", ErrOut, out var erroutGet)) {
+			ErrOut = erroutGet;
 
-		if (TryGetFileInfo("errorout", out var erroroutGet, out int erroroutLine)) {
-			if (ErrOut?.Reload(erroroutGet) ?? true) {
-				try {
-					ErrOut = new(erroroutGet.FullName, new(Helpers.WaitForAndCreateStream(erroroutGet)));
-				} catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-					ErrOut = null;
-					ProblemLoadingFile(e, erroroutLine);
-				}
-			}
 		} else {
 			ErrOut = null;
 		}
 
-		Assembler.ErrorOut = ErrOut?.Item ?? Console.Error;
 		Incremental = Assembler.Incremental = GetBoolOrDefault("incremental", false, out _);
 
 		_assemblerNeedsUpdating = false;
@@ -591,6 +583,43 @@ internal sealed class ManifestContainer : ManifestFile {
 		return ret ?? string.Empty;
 	}
 
+	internal bool TryGetTextStream(string key, ManifestTextStream? current, [NotNullWhen(true)] out ManifestTextStream? stream) {
+		if (_manifestArguments.TryGetValue(key, out var info)) {
+			string path = GetFileName(info.Value);
+			FileRefreshResult result;
+			if (current is not null) {
+				if (path.SequenceEqual(current.FileName)) {
+					result = current.Refresh();
+
+					stream = current;
+
+					if (result is FileRefreshResult.Bad) {
+						ProblemLoadingFile(current.Error!, info.Line);
+						return false;
+					}
+
+					return true;
+				}
+			}
+
+			stream = ManifestTextStream.TryCreate(path, out result);
+
+			if (result is FileRefreshResult.Bad) {
+				ProblemLoadingFile(stream?.Error ?? "Couldn't get file.", info.Line);
+				stream?.Dispose();
+
+				stream = null;
+				return false;
+			}
+
+			return true;
+
+		} else {
+			stream = null;
+			return false;
+		}
+	}
+
 	internal bool TryGetFileInfo(string key, [NotNullWhen(true)] out FileInfo? value, out int line) {
 		if (_manifestArguments.TryGetValue(key, out var info)) {
 			line = info.Line;
@@ -607,7 +636,7 @@ internal sealed class ManifestContainer : ManifestFile {
 		return _manifestArguments.TryGetValue(key, out value);
 	}
 
-	public override HandleRevalidation Refresh() {
+	public override FileRefreshResult Refresh() {
 		if (!RevalidateHandle(out var newHandle)) {
 			newHandle?.Dispose();
 			Handle?.Dispose();
@@ -616,41 +645,43 @@ internal sealed class ManifestContainer : ManifestFile {
 		} else {
 			bool reload;
 
+			DateTime lastLoad = File.GetLastWriteTimeUtc(newHandle);
+
 			if (!ReferenceEquals(newHandle, Handle)) {
 				reload = true;
 				Handle?.Dispose();
 				Handle = newHandle;
 
 			} else {
-				reload = LastLoaded != File.GetLastWriteTimeUtc(newHandle);
+				reload = LastLoaded != lastLoad;
 			}
 
 			Change = default;
 
 			if (reload) {
-				LastLoaded = File.GetLastWriteTimeUtc(Handle);
-
 				try {
-					var fstream = new FileStream(Handle, FileAccess.Read);
-					var reader = new StreamReader(fstream);
+					SafeFileHandle wrapper = new(Handle.DangerousGetHandle(), false);
+					using FileStream fstream = new(wrapper, FileAccess.Read);
+					using StreamReader reader = new(fstream);
 
 					fstream.Position = 0;
 					_manifestContents = reader.ReadToEnd();
 
 					if (reader.EndOfStream) {
 						Error = null;
-						return HandleRevalidation.Good;
+						LastLoaded = lastLoad;
+						return FileRefreshResult.Good;
 					}
 
 					ManifestErrorNoLine("Problem parsing manifest file.");
-					return HandleRevalidation.Bad;
+					return FileRefreshResult.Bad;
 
 				} catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
 					Error = e.Message;
 				}
 			} else {
 				Error = null;
-				return HandleRevalidation.Unchanged;
+				return FileRefreshResult.Unchanged;
 			}
 		}
 
@@ -659,11 +690,11 @@ internal sealed class ManifestContainer : ManifestFile {
 		}
 
 		_manifestContents = string.Empty;
-		return HandleRevalidation.Bad;
+		return FileRefreshResult.Bad;
 	}
 
 	internal void ParseManifest() {
-		if (Refresh() is HandleRevalidation.Unchanged) {
+		if (Refresh() is FileRefreshResult.Unchanged) {
 			return;
 		}
 
@@ -870,7 +901,11 @@ internal sealed class ManifestContainer : ManifestFile {
 	}
 
 	void ProblemLoadingFile(Exception e, int line) {
-		ManifestError($"Problem loading file: '{e.Message}'", line);
+		ProblemLoadingFile(e.Message, line);
+	}
+
+	void ProblemLoadingFile(string e, int line) {
+		ManifestError($"Problem loading file: '{e}'", line);
 	}
 
 	void ManifestError(string err, int lineNumber) {
@@ -922,11 +957,6 @@ internal sealed class ManifestContainer : ManifestFile {
 			}
 		}
 	}
-
-
-
-
-
 
 	static readonly Dictionary<string, MissingTokenSeverity> MissingTokenLookup = new(StringComparer.OrdinalIgnoreCase) {
 		{ "off", MissingTokenSeverity.Ignore },
@@ -1023,8 +1053,6 @@ internal sealed class ManifestContainer : ManifestFile {
 
 	protected override void Subdispose(bool disposing) {
 		if (disposing) {
-			_manifestWait.Dispose();
-
 			foreach(var v in _watchedFiles.Values) {
 				v?.Dispose();
 			}
@@ -1032,17 +1060,23 @@ internal sealed class ManifestContainer : ManifestFile {
 			foreach(var v in _loadedBinaries.Values) {
 				v?.Dispose();
 			}
+
+			_manifestWait.Dispose();
+
+			// No explicit disposal necessary, because the property setter handles that.
+			StdOut = null;
+			ErrOut = null;
+			Assembler = null;
+			OutputStream = null;
+			DiffRomFile = null;
+			BaseRomFile = null;
 		}
 
+		_baseRomData = null;
+		_manifestContents = string.Empty;
 
-
-		// No field disposal necessary, because the property setter handles that.
-		StdOut = null;
-		ErrOut = null;
-		Assembler = null;
-		OutputStream = null;		
-		DiffRomFile = null;
-		BaseRomFile = null;
+		_watchedFiles.Clear();
+		_loadedBinaries.Clear();
 	}
 
 	static readonly Dictionary<string, Action<string, Assembler>> SymbolsOutputLookup = new(StringComparer.OrdinalIgnoreCase) {
@@ -1089,10 +1123,10 @@ internal sealed class ManifestContainer : ManifestFile {
 		return watcher;
 	}
 
-	private bool TryGetBinaryFile(string key, [NotNullWhen(true)] out ManifestBinary? file, out HandleRevalidation result) {
+	private bool TryGetBinaryFile(string key, [NotNullWhen(true)] out ManifestBinary? file, out FileRefreshResult result) {
 		if (!TryGetArg(key, out var argGet)) {
 			file = null;
-			result = HandleRevalidation.Bad;
+			result = FileRefreshResult.Bad;
 			return false;
 		}
 
@@ -1128,13 +1162,13 @@ internal sealed class ManifestContainer : ManifestFile {
 
 			} else {
 				file = null;
-				result = HandleRevalidation.Bad;
+				result = FileRefreshResult.Bad;
 				return false;
 			}
 		} catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
 			ManifestError($"Problem loading file: '{path}' - {e.Message}", argGet.Line);
 			file = null;
-			result = HandleRevalidation.Bad;
+			result = FileRefreshResult.Bad;
 			return false;
 		}
 	}

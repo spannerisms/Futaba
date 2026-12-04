@@ -2,7 +2,7 @@
 
 namespace FutabaCLI;
 
-internal enum HandleRevalidation {
+internal enum FileRefreshResult {
 	Unchanged,
 	Good,
 	Bad,
@@ -12,9 +12,15 @@ internal abstract class ManifestFile : IDisposable {
 	public string? Error { get; protected set; } = null;
 	public string FileName { get; }
 	public string? DirectoryName { get; }
-	public SafeFileHandle? Handle { get; protected set; }
+	public SafeFileHandle? Handle {
+		get;
+		protected set;
+	}
+
 	public DateTime LastLoaded { get; protected set; } = default;
 	public WatcherChangeTypes Change { get; set; }
+	public FileRefreshResult LastResult { get; protected set; } = FileRefreshResult.Bad;
+
 	protected bool _disposed = false;
 
 	protected ManifestFile(string path) {
@@ -46,7 +52,24 @@ internal abstract class ManifestFile : IDisposable {
 		}
 	}
 
-	protected bool RevalidateHandle([NotNullWhen(true)] out SafeFileHandle? handle) {
+	protected static SafeFileHandle? TryOpenOrCreateHandle(string path, out string? error) {
+		try {
+			SafeFileHandle ret = File.OpenHandle(path,
+				FileMode.OpenOrCreate,
+				FileAccess.ReadWrite,
+				FileShare.ReadWrite | FileShare.Delete | FileShare.Inheritable,
+				FileOptions.SequentialScan | FileOptions.Asynchronous
+			);
+			error = null;
+			return ret;
+
+		} catch (Exception e) {
+			error = e.Message;
+			return null;
+		}
+	}
+
+	protected virtual bool RevalidateHandle([NotNullWhen(true)] out SafeFileHandle? handle) {
 		var change = Change;
 
 		if (change.HasFlag(WatcherChangeTypes.Renamed) ||
@@ -68,7 +91,7 @@ internal abstract class ManifestFile : IDisposable {
 		return false;
 	}
 
-	public abstract HandleRevalidation Refresh();
+	public abstract FileRefreshResult Refresh();
 
 	~ManifestFile() {
 		Dispose(false);
@@ -84,14 +107,18 @@ internal abstract class ManifestFile : IDisposable {
 	public void Dispose(bool disposing) {
 		if (_disposed) return;
 
-		_disposed = true;
+		try {
+			Subdispose(disposing);
 
-		if (disposing) {
-			Handle?.Dispose();
+		} finally {
+			if (disposing) {
+				Handle?.Dispose();
+			}
+
+			Handle = null;
 		}
 
-		Subdispose(disposing);
-		Handle = null;
+		_disposed = true;
 	}
 
 	protected abstract void Subdispose(bool dispoing);

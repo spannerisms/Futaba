@@ -2,10 +2,12 @@
 
 namespace FutabaCLI;
 
-internal sealed class ManifestBinary(string path, SafeFileHandle? handle) : ManifestFile(path, handle) {
+internal sealed class ManifestBinary : ManifestFile {
 	public byte[]? Data { get; set; }
 
-	public static ManifestBinary TryCreate(string path, out HandleRevalidation result) {
+	private ManifestBinary(string path, SafeFileHandle? handle) : base(path, handle) { }
+
+	public static ManifestBinary TryCreate(string path, out FileRefreshResult result) {
 		SafeFileHandle? handle = TryOpenHandle(path, out string? error);
 
 		ManifestBinary ret = new(path, handle) {
@@ -15,13 +17,13 @@ internal sealed class ManifestBinary(string path, SafeFileHandle? handle) : Mani
 		if (error is null && handle is not null) {
 			result = ret.Refresh();
 		} else {
-			result = HandleRevalidation.Bad;
+			result = FileRefreshResult.Bad;
 		}
 
 		return ret;
 	}
 
-	public override HandleRevalidation Refresh() {
+	public override FileRefreshResult Refresh() {
 		if (!RevalidateHandle(out var newHandle)) {
 			Data = null;
 			newHandle?.Dispose();
@@ -29,7 +31,11 @@ internal sealed class ManifestBinary(string path, SafeFileHandle? handle) : Mani
 			Handle = null;
 
 		} else {
+			Change = default;
+
 			bool reload;
+
+			DateTime lastLoad = File.GetLastWriteTimeUtc(newHandle);
 
 			if (!ReferenceEquals(newHandle, Handle)) {
 				reload = true;
@@ -37,16 +43,13 @@ internal sealed class ManifestBinary(string path, SafeFileHandle? handle) : Mani
 				Handle = newHandle;
 
 			} else {
-				reload = LastLoaded != File.GetLastWriteTimeUtc(newHandle);
+				reload = LastLoaded != lastLoad;
 			}
 
-			Change = default;
-
 			if (reload) {
-				LastLoaded = File.GetLastWriteTimeUtc(Handle);
-
 				try {
-					var fstream = new FileStream(Handle, FileAccess.Read);
+					SafeFileHandle wrapper = new(Handle.DangerousGetHandle(), false);
+					using FileStream fstream = new(wrapper, FileAccess.Read);
 
 					int length = (int) fstream.Length;
 
@@ -56,19 +59,20 @@ internal sealed class ManifestBinary(string path, SafeFileHandle? handle) : Mani
 
 					fstream.ReadExactly(Data);
 					Error = null;
-					return HandleRevalidation.Good;
+					LastLoaded = lastLoad;
+					return LastResult = FileRefreshResult.Good;
 
 				} catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
 					Error = e.Message;
 				}
 			} else {
 				Error = null;
-				return HandleRevalidation.Unchanged;
+				return LastResult = FileRefreshResult.Unchanged;
 			}
 		}
 
 		Data = null;
-		return HandleRevalidation.Bad;
+		return LastResult = FileRefreshResult.Bad;
 	}
 
 	protected override void Subdispose(bool disposing) {

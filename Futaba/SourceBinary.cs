@@ -46,22 +46,23 @@ internal unsafe sealed class SourceBinary : IWatchedFile, IWatchedFileFactory<So
 		} else {
 			bool reload;
 
+			DateTime lastLoad = File.GetLastWriteTimeUtc(newHandle);
+
 			if (!ReferenceEquals(newHandle, Handle)) {
 				reload = true;
 				Handle?.Dispose();
 				Handle = newHandle;
 
 			} else {
-				reload = LastLoaded != File.GetLastWriteTimeUtc(newHandle);
+				reload = LastLoaded != lastLoad;
 			}
 
 			Change = default;
 
 			if (reload) {
-				LastLoaded = File.GetLastWriteTimeUtc(newHandle);
-
 				try {
-					var fstream = new FileStream(newHandle, FileAccess.Read);
+					SafeFileHandle wrapper = new(newHandle.DangerousGetHandle(), false);
+					using FileStream fstream = new(wrapper, FileAccess.Read);
 					int length = (int) fstream.Length;
 
 					fstream.Position = 0;
@@ -78,7 +79,7 @@ internal unsafe sealed class SourceBinary : IWatchedFile, IWatchedFileFactory<So
 					_allocated = true;
 
 					fstream.ReadExactly(new Span<byte>(_allocBlock, length));
-
+					LastLoaded = lastLoad;
 					return;
 
 				} catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
@@ -137,14 +138,14 @@ internal unsafe sealed class SourceBinary : IWatchedFile, IWatchedFileFactory<So
 		_disposed = true;
 		_allocated = false;
 
+		if (_allocBlock != default) {
+			NativeMemory.AlignedFree(_allocBlock);
+		}
+
 		if (disposing) {
 			Handle?.Dispose();
 		}
 
 		Handle = null;
-
-		if (_allocBlock != default) {
-			NativeMemory.AlignedFree(_allocBlock);
-		}
 	}
 }
