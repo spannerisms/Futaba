@@ -19,6 +19,12 @@ internal static class Helpers {
 		return ret;
 	}
 
+	internal static void DrainKeyBuffer() {
+		while (Console.KeyAvailable) {
+			Console.ReadKey(true);
+		}
+	}
+
 	extension(Stream strm) {
 		public void Clear() {
 			strm.Position = 0;

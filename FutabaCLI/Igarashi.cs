@@ -349,68 +349,10 @@ internal static partial class Igarashi {
 		}
 	}
 
-	static void DrainKeyBuffer() {
-		while (Console.KeyAvailable) {
-			Console.ReadKey(true);
-		}
-	}
-
-	private class IncrementalManifestWaiter {
-		private readonly ManualResetEventSlim _manifestWait = new (false);
-		public bool PressedEscape { get; private set; }
-
-		public void Wait() {
-			PressedEscape = false;
-			DrainKeyBuffer();
-
-			long lastChange = Stopwatch.GetTimestamp();
-
-			bool anyChange = false;
-
-			while (true) {
-				_manifestWait.Wait(50);
-
-				while (Console.KeyAvailable) {
-					if (Console.ReadKey(true).Key is ConsoleKey.Escape) {
-						PressedEscape = true;
-						return;
-					}
-				}
-
-				long waited = Stopwatch.GetTimestamp();
-
-				if (_manifestWait.IsSet) {
-					anyChange = true;
-					_manifestWait.Reset();
-					lastChange = Stopwatch.GetTimestamp();
-				}
-
-				if (anyChange && Stopwatch.GetElapsedTime(lastChange, waited).TotalMilliseconds >= 175) {
-					return;
-				}
-			}
-		}
-
-		private void SomethingChanged(object source, FileSystemEventArgs e) {
-			_manifestWait.Set();
-		}
-
-		public void Subscribe(ManifestContainer manifest) {
-			manifest.SourceChange -= SomethingChanged;
-			manifest.SourceChange += SomethingChanged;
-		}
-
-		public void Unsubscribe(ManifestContainer manifest) {
-			manifest.SourceChange -= SomethingChanged;
-		}
-	}
-
 	private const string StartedAssembly = "Assembly started...";
 	private const string FinishedAssembly = "Assembly complete!";
 	private const string StarSep = "****************************************************************************************************";
 	private const string LineSep = "----------------------------------------------------------------------------------------------------";
-
-	private static readonly IncrementalManifestWaiter _manifestWaiter = new();
 
 	static int Assemble(ParseResult args) {
 		if (args.GetValue(Arg_ManifestFile) is not FileInfo manifestFile) {
@@ -431,34 +373,29 @@ internal static partial class Igarashi {
 		}
 
 		using ManifestContainer manifest = ManifestContainer.TryCreate(manifestFile);
-		_manifestWaiter.Subscribe(manifest);
 
 		byte[] output = [];
 
 		do {
 			retcode = AssembleOne(manifest, ref output);
 
-			DrainKeyBuffer();
+			Helpers.DrainKeyBuffer();
 
 			if (manifest.Incremental) {
 				Console.WriteLine();
 
 				NoLineNotice("Assembling in incremental mode. Press ESCAPE to stop.");
 
-				_manifestWaiter.Wait();
+				redoAssembly = manifest.WaitForChange();
 
-				Console.WriteLine();
+				if (redoAssembly) {
+					Console.WriteLine();
 
-				if (_manifestWaiter.PressedEscape) {
-					break;
-				}
-
-				redoAssembly = true;
-
-				if (clearConsole) {
-					Console.Clear();
-				} else {
-					Notice("Changes detected.");
+					if (clearConsole) {
+						Console.Clear();
+					} else {
+						Notice("Changes detected.");
+					}
 				}
 
 			} else if (redoAssembly) {
@@ -494,7 +431,6 @@ internal static partial class Igarashi {
 
 		} while (redoAssembly);
 
-		_manifestWaiter.Unsubscribe(manifest);
 		return retcode;
 
 		int AssembleOne(ManifestContainer manifest, ref byte[] rom) {
@@ -733,7 +669,7 @@ internal static partial class Igarashi {
 	}
 
 	static void FatalError(Exception e) {
-		DrainKeyBuffer();
+		Helpers.DrainKeyBuffer();
 
 		Error(e.Message);
 

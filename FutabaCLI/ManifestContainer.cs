@@ -1,4 +1,5 @@
-﻿using System.Runtime.InteropServices;
+﻿using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
 namespace FutabaCLI;
@@ -8,6 +9,7 @@ internal sealed class ManifestContainer : ManifestFile {
 
 	private readonly Dictionary<string, ManifestWatcher> _watchedFiles = [];
 	private readonly Dictionary<string, ManifestBinary> _loadedBinaries = [];
+	private readonly ManualResetEventSlim _manifestWait = new(false);
 
 	private byte[]? _baseRomData = null;
 
@@ -24,12 +26,6 @@ internal sealed class ManifestContainer : ManifestFile {
 	private readonly Dictionary<string, FutabaSymbol> _symbols = [];
 
 	private string _manifestContents = string.Empty;
-
-	private FileSystemEventHandler? _filesChanged;
-	public event FileSystemEventHandler? SourceChange {
-		add => _filesChanged += value;
-		remove => _filesChanged -= value;
-	}
 
 	public bool ManifestGood { get; private set; } = false;
 	public bool Incremental { get; private set; }
@@ -95,7 +91,7 @@ internal sealed class ManifestContainer : ManifestFile {
 	} = null;
 
 	private void SomethingChanged(object source, FileSystemEventArgs e) {
-		_filesChanged?.Invoke(this, e);
+		_manifestWait.Set();
 	}
 
 	private readonly ManifestWatcher? _myWatcher;
@@ -895,6 +891,43 @@ internal sealed class ManifestContainer : ManifestFile {
 		Igarashi.Warning($"Manifest warning in {FileName}: {err}");
 	}
 
+	public bool WaitForChange() {
+		ObjectDisposedException.ThrowIf(_disposed, this);
+
+		Helpers.DrainKeyBuffer();
+
+		long lastChange = Stopwatch.GetTimestamp();
+
+		bool anyChange = false;
+
+		while (true) {
+			_manifestWait.Wait(50);
+
+			while (Console.KeyAvailable) {
+				if (Console.ReadKey(true).Key is ConsoleKey.Escape) {
+					return false;
+				}
+			}
+
+			long waited = Stopwatch.GetTimestamp();
+
+			if (_manifestWait.IsSet) {
+				anyChange = true;
+				_manifestWait.Reset();
+				lastChange = Stopwatch.GetTimestamp();
+			}
+
+			if (anyChange && Stopwatch.GetElapsedTime(lastChange, waited).TotalMilliseconds >= 175) {
+				return true;
+			}
+		}
+	}
+
+
+
+
+
+
 	static readonly Dictionary<string, MissingTokenSeverity> MissingTokenLookup = new(StringComparer.OrdinalIgnoreCase) {
 		{ "off", MissingTokenSeverity.Ignore },
 		{ "ignore", MissingTokenSeverity.Ignore },
@@ -990,6 +1023,8 @@ internal sealed class ManifestContainer : ManifestFile {
 
 	protected override void Subdispose(bool disposing) {
 		if (disposing) {
+			_manifestWait.Dispose();
+
 			foreach(var v in _watchedFiles.Values) {
 				v?.Dispose();
 			}
@@ -1005,8 +1040,7 @@ internal sealed class ManifestContainer : ManifestFile {
 		StdOut = null;
 		ErrOut = null;
 		Assembler = null;
-		OutputStream = null;
-		_filesChanged = null;
+		OutputStream = null;		
 		DiffRomFile = null;
 		BaseRomFile = null;
 	}
