@@ -1734,7 +1734,7 @@ unsafe partial class Assembler {
 	private void Directive_IF() {
 		if (!DemandSpaceWithError()) return;
 
-		if (TryReadRestAsExpression(IF, SymbolContext.Default, out var ifval)) {
+		if (TryReadRestAsExpression(IFDIRECTIVE, SymbolContext.Default, out var ifval)) {
 			_scopeChain = new IfLink(_scopeChain);
 
 			if (ifval.Value.IsFalse()) {
@@ -1752,11 +1752,11 @@ unsafe partial class Assembler {
 			// so save the start of the command, in case it's an ENDIF
 			char* reading = _reading;
 			if (CaptureLineShort(out CharSpan blockLine)) {
-				if (blockLine.BeginsWithIgnoreCaseAndSpace(IF)) {
+				if (blockLine.BeginsWithIgnoreCaseAndSpace(IFDIRECTIVE)) {
 					CaptureLineContinue();
 					AbortIfBlock(); // this will also skip any ELSE inherently
 
-				} else if (blockLine.BeginsWithIgnoreCaseAndSpaceOrEnd(ELSE, out bool loneElse)) {
+				} else if (blockLine.BeginsWithIgnoreCaseAndSpaceOrEnd(ELSEDIRECTIVE, out bool loneElse)) {
 					if (!loneElse) {
 						Error(MsgInfo.CommandGarbage);
 					}
@@ -1794,7 +1794,7 @@ unsafe partial class Assembler {
 	}
 
 	private void AbortIfBlock() {
-		AbortBlock(IF, ENDIF, MsgInfo.UnclosedIf);
+		AbortBlock(IFDIRECTIVE, ENDIF, MsgInfo.UnclosedIf);
 	}
 
 	private void Directive_ELSE() {
@@ -1807,7 +1807,7 @@ unsafe partial class Assembler {
 			}
 		}
 
-		Error($"Unexpected {ELSE}");
+		Error($"Unexpected {ELSEDIRECTIVE}");
 		AbortCommand();
 	}
 

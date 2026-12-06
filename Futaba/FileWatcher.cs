@@ -37,9 +37,7 @@ internal sealed class FileWatcher : IDisposable {
 	}
 
 	private void Strobe(string path, FileSystemEventArgs e) {
-		ref var file = ref CollectionsMarshal.GetValueRefOrAddDefault(_files, path, out bool found);
-
-		if (found) {
+		if (_files.TryGetValue(path, out var file)) {
 			if (file is not null) {
 				if (file.Disposed) {
 					file = null;

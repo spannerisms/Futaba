@@ -665,11 +665,11 @@ unsafe partial class Assembler {
 				Directive_ENDREPEAT();
 				return true;
 
-			case IF:
+			case IFDIRECTIVE:
 				Directive_IF();
 				return true;
 
-			case ELSE:
+			case ELSEDIRECTIVE:
 				Directive_ELSE();
 				return true;
 

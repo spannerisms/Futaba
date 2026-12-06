@@ -32,7 +32,7 @@ internal static class Directives {
 		BTYS = '<',
 
 		IndexToken65816 = ',',
-		IndexTokenSPC70 = '+',
+		IndexTokenSPC700 = '+',
 
 		CharDelim = '\'',
 		CommentChar = ';',
@@ -100,9 +100,9 @@ internal static class Directives {
 		PUSHSITE                      = "pushsite",
 		PULLSITE                      = "pullsite",
 
-		IF                            = "if",
+		IFDIRECTIVE                   = "if",
 		ENDIF                         = "endif",
-		ELSE                          = "else",
+		ELSEDIRECTIVE                 = "else",
 
 		BREAKPOINTS                   = "breakpoints",
 
