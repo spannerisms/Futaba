@@ -38,8 +38,13 @@ internal sealed class ManifestWatcher : IDisposable {
 
 	private void Strobe(string path, FileSystemEventArgs e) {
 		if (_files.TryGetValue(path, out var file)) {
-			file?.Change = e.ChangeType;
-			_filesChanged?.Invoke(this, e);
+			if (file is not null) {
+				file.Change = e.ChangeType;
+
+				if (file.RaisesEvents) {
+					_filesChanged?.Invoke(this, e);
+				}
+			}
 		}
 	}
 

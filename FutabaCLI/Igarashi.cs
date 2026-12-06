@@ -459,7 +459,7 @@ internal static partial class Igarashi {
 
 				// Write the ROM
 				if (!manifest.TryGetOutputStream(out var romstream)) {
-					BadNotice("Problem loading output stream.");
+					BadNotice("Problem creating output stream.");
 					return;
 				}
 

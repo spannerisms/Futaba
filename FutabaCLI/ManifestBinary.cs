@@ -2,7 +2,7 @@
 
 namespace FutabaCLI;
 
-internal sealed class ManifestBinary : ManifestFile {
+internal sealed class ManifestBinary : ManifestFile, IManifestFileFactory<ManifestBinary> {
 	public byte[]? Data { get; set; }
 
 	private ManifestBinary(string path, SafeFileHandle? handle) : base(path, handle) { }

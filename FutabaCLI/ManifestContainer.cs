@@ -30,7 +30,6 @@ internal sealed class ManifestContainer : ManifestFile {
 	public bool ManifestGood { get; private set; } = false;
 	public bool Incremental { get; private set; }
 
-	// TODO use a different container for this (since they're written to and that breaks tracking)
 	private ManifestTextStream? StdOut {
 		get;
 		set {
@@ -72,7 +71,7 @@ internal sealed class ManifestContainer : ManifestFile {
 		private set;
 	}
 
-	private LoadedItem<Stream>? OutputStream {
+	private ManifestBinaryStream? OutputStream {
 		get;
 		set {
 			if (ReferenceEquals(field, value)) return;
@@ -95,6 +94,7 @@ internal sealed class ManifestContainer : ManifestFile {
 	}
 
 	private readonly ManifestWatcher? _myWatcher;
+
 	private ManifestContainer(string path, SafeFileHandle? handle) : base(path, handle) {
 		OutputPath = Path.ChangeExtension(FileName, Igarashi.RomExtension);
 
@@ -138,10 +138,6 @@ internal sealed class ManifestContainer : ManifestFile {
 			DiffRomFile = diffRomFile;
 		} else {
 			DiffRomFile = null;
-		}
-
-		if (StdOut is null) {
-
 		}
 
 		Assembler.MessageOut = StdOut?.GetWriter() ?? Console.Out;
@@ -321,8 +317,17 @@ internal sealed class ManifestContainer : ManifestFile {
 			return;
 		}
 
-		if (!TryGetString("output", out var outputGet)) {
-			outputGet = Path.ChangeExtension(FileName, Igarashi.RomExtension);
+		string outputPath;
+
+		if (TryGetArg("output", out var outputGet)) {
+			outputPath = outputGet.Value;
+
+		} else {
+			outputPath = string.Empty;
+		}
+
+		if (string.IsNullOrWhiteSpace(outputPath)) {
+			outputPath = Path.ChangeExtension(FileName, Igarashi.RomExtension);
 		}
 
 		string entryPoint = GetFileName(fileEntry.Value);
@@ -346,13 +351,10 @@ internal sealed class ManifestContainer : ManifestFile {
 		Assembler.ClearInitialSymbols();
 		Assembler.ClearInitialVariables();
 
-		// needs relative path
-		OutputPath = GetFileName(outputGet);
-
-		if (OutputStream is null || OutputStream.Reload(OutputPath)) {
-			OutputStream?.Dispose();
-
-			OutputStream = new(outputGet, Helpers.WaitForAndCreateStream(outputGet));
+		if (TryGetOutStream(outputPath, outputGet.Line, OutputStream, out var newOutStream)) {
+			OutputStream = newOutStream;
+		} else {
+			OutputStream = null;
 		}
 
 		if (TryGetArg("coprocessor", out var coprocessor)
@@ -522,14 +524,14 @@ internal sealed class ManifestContainer : ManifestFile {
 		}
 		Assembler.OverflowAction = overflowAction;
 
-		if (TryGetTextStream("stdout", StdOut, out var stdoutGet)) {
+		if (TryGetOutStreamFromKey("stdout", StdOut, out var stdoutGet)) {
 			StdOut = stdoutGet;
 
 		} else {
 			StdOut = null;
 		}
 
-		if (TryGetTextStream("errorout", ErrOut, out var erroutGet)) {
+		if (TryGetOutStreamFromKey("errorout", ErrOut, out var erroutGet)) {
 			ErrOut = erroutGet;
 
 		} else {
@@ -542,7 +544,8 @@ internal sealed class ManifestContainer : ManifestFile {
 	}
 
 	internal bool TryGetOutputStream([NotNullWhen(true)] out Stream? outStream) {
-		outStream = OutputStream?.Item;
+		OutputStream?.Refresh();
+		outStream = OutputStream?.Stream;
 
 		return outStream is not null;
 	}
@@ -581,55 +584,6 @@ internal sealed class ManifestContainer : ManifestFile {
 	private string GetStringOrDefault(string key) {
 		_ = TryGetString(key, out var ret);
 		return ret ?? string.Empty;
-	}
-
-	internal bool TryGetTextStream(string key, ManifestTextStream? current, [NotNullWhen(true)] out ManifestTextStream? stream) {
-		if (_manifestArguments.TryGetValue(key, out var info)) {
-			string path = GetFileName(info.Value);
-			FileRefreshResult result;
-			if (current is not null) {
-				if (path.SequenceEqual(current.FileName)) {
-					result = current.Refresh();
-
-					stream = current;
-
-					if (result is FileRefreshResult.Bad) {
-						ProblemLoadingFile(current.Error!, info.Line);
-						return false;
-					}
-
-					return true;
-				}
-			}
-
-			stream = ManifestTextStream.TryCreate(path, out result);
-
-			if (result is FileRefreshResult.Bad) {
-				ProblemLoadingFile(stream?.Error ?? "Couldn't get file.", info.Line);
-				stream?.Dispose();
-
-				stream = null;
-				return false;
-			}
-
-			return true;
-
-		} else {
-			stream = null;
-			return false;
-		}
-	}
-
-	internal bool TryGetFileInfo(string key, [NotNullWhen(true)] out FileInfo? value, out int line) {
-		if (_manifestArguments.TryGetValue(key, out var info)) {
-			line = info.Line;
-			value = new(GetFileName(info.Value));
-			return true;
-		} else {
-			line = 0;
-			value = null;
-			return false;
-		}
 	}
 
 	private bool TryGetArg(string key, [NotNullWhen(true)] out ArgInfo value) {
@@ -900,10 +854,6 @@ internal sealed class ManifestContainer : ManifestFile {
 		return binFile is not null;
 	}
 
-	void ProblemLoadingFile(Exception e, int line) {
-		ProblemLoadingFile(e.Message, line);
-	}
-
 	void ProblemLoadingFile(string e, int line) {
 		ManifestError($"Problem loading file: '{e}'", line);
 	}
@@ -988,52 +938,6 @@ internal sealed class ManifestContainer : ManifestFile {
 		{ "custom", Coprocessor.Custom },
 		{ "other", Coprocessor.Other },
 	};
-
-	private record LoadedItem<T> : IDisposable {
-		public string Name { get; }
-		public DateTime Loaded { get; }
-		public T Item { get; private set; }
-		private bool _disposed = false;
-
-		public LoadedItem(string name, T item) {
-			name = Path.GetFullPath(name);
-			Name = name;
-			Loaded = File.GetLastWriteTimeUtc(name);
-			Item = item;
-		}
-
-		public bool Reload(FileInfo file) {
-			return file.FullName != Name || file.LastWriteTimeUtc != Loaded;
-		}
-
-		public bool Reload(string file) {
-			file = Path.GetFullPath(file);
-			return file != Name || File.GetLastWriteTimeUtc(file) != Loaded;
-		}
-
-		~LoadedItem() {
-			Dispose(false);
-		}
-
-		public void Dispose() {
-			Dispose(true);
-			GC.SuppressFinalize(this);
-		}
-
-		private void Dispose(bool disposing) {
-			if (_disposed) {
-				return;
-			}
-
-			_disposed = true;
-
-			if (disposing && Item is IDisposable d) {
-				d.Dispose();
-			}
-
-			Item = default!;
-		}
-	}
 
 	public void TryExportSymbols() {
 		if (Assembler is not null) {
@@ -1123,6 +1027,64 @@ internal sealed class ManifestContainer : ManifestFile {
 		return watcher;
 	}
 
+	internal bool TryGetOutStreamFromKey<T>(string key, T? current, [NotNullWhen(true)] out T? stream)
+			where T : ManifestFile, IManifestFileFactory<T> {
+		if (_manifestArguments.TryGetValue(key, out var info)) {
+			string path = GetFileName(info.Value);
+
+			return TryGetOutStream(path, info.Line, current, out stream);
+
+		} else {
+			stream = null;
+			return false;
+		}
+	}
+
+	internal bool TryGetOutStream<T>(string path, int line, T? current, [NotNullWhen(true)] out T? stream)
+			where T : ManifestFile, IManifestFileFactory<T> {
+
+		path = GetFileName(path);
+
+		FileRefreshResult result;
+
+		if (current is not null) {
+			if (path.SequenceEqual(current.FileName)) {
+				result = current.Refresh();
+
+				stream = current;
+
+				if (result is FileRefreshResult.Bad) {
+					ProblemLoadingFile(current.Error!, line);
+					return false;
+				}
+
+				WatchFile(stream);
+				return true;
+			}
+		}
+
+		stream = T.TryCreate(path, out result);
+
+		if (result is FileRefreshResult.Bad) {
+			ProblemLoadingFile(stream?.Error ?? "Couldn't get file.", line);
+			stream?.Dispose();
+
+			stream = null;
+			return false;
+		}
+
+		WatchFile(stream);
+		return true;
+	}
+
+	private void WatchFile(ManifestFile file) {
+		GetWatcher(file.DirectoryName)?.WatchFile(file);
+	}
+
+	private void WatchFile(string path) {
+		GetWatcher(Path.GetDirectoryName(path))?.WatchFile(path);
+	}
+
 	private bool TryGetBinaryFile(string key, [NotNullWhen(true)] out ManifestBinary? file, out FileRefreshResult result) {
 		if (!TryGetArg(key, out var argGet)) {
 			file = null;
@@ -1148,14 +1110,13 @@ internal sealed class ManifestContainer : ManifestFile {
 				if (fileRef.Error is not null) {
 					ManifestError($"Problem loading file: {fileRef.Error}", argGet.Line);
 
-					// we still want to watch this path for changes
-					GetWatcher(Path.GetDirectoryName(fullPath))?.WatchFile(fullPath);
+					WatchFile(fullPath); // we still want to watch this path for changes
 
 					file = null;
 					return false;
 				}
 
-				GetWatcher(fileRef.DirectoryName)?.WatchFile(fileRef);
+				WatchFile(fileRef);
 
 				file = fileRef;
 				return true;

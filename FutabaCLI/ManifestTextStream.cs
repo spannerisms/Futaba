@@ -2,7 +2,9 @@
 
 namespace FutabaCLI;
 
-internal sealed class ManifestTextStream : ManifestFile {
+internal sealed class ManifestTextStream : ManifestFile, IManifestFileFactory<ManifestTextStream> {
+	public override bool RaisesEvents => false;
+
 	private TextWriter? TextWriter {
 		get;
 		set {
@@ -41,6 +43,15 @@ internal sealed class ManifestTextStream : ManifestFile {
 			Change = default;
 
 			if (ReferenceEquals(newHandle, Handle)) {
+				if (_stream is null) {
+					TextWriter = null;
+
+					SafeFileHandle wrapper = new(Handle.DangerousGetHandle(), false);
+					_stream = new(wrapper, FileAccess.ReadWrite);
+				}
+
+				TextWriter ??= new StreamWriter(_stream, leaveOpen: true);
+
 				return LastResult = FileRefreshResult.Unchanged;
 			}
 

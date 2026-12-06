@@ -8,6 +8,10 @@ internal enum FileRefreshResult {
 	Bad,
 }
 
+internal interface IManifestFileFactory<TSelf> where TSelf : ManifestFile, IManifestFileFactory<TSelf> {
+	public static abstract TSelf TryCreate(string path, out FileRefreshResult result);
+}
+
 internal abstract class ManifestFile : IDisposable {
 	public string? Error { get; protected set; } = null;
 	public string FileName { get; }
@@ -16,6 +20,10 @@ internal abstract class ManifestFile : IDisposable {
 		get;
 		protected set;
 	}
+
+	// some files are write only, so we don't care if they change
+	// and we don't want to get an incremental change from our own writes
+	public virtual bool RaisesEvents => true;
 
 	public DateTime LastLoaded { get; protected set; } = default;
 	public WatcherChangeTypes Change { get; set; }

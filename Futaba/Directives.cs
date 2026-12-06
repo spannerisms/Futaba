@@ -20,8 +20,6 @@ internal static class Directives {
 		YRegister = 'Y',
 		StackRelative = 'S',
 
-		IndirectOpen = '(',
-		IndirectClose = ')',
 		IndirectLongOpen = '[',
 		IndirectLongClose = ']',
 
