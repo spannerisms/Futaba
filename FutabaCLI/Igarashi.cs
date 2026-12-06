@@ -364,10 +364,6 @@ internal static partial class Igarashi {
 		bool showTimer = args.GetValue(Option_Timer);
 		bool pauseAfter = args.GetValue(Option_PauseAfter);
 
-		int retcode = 0;
-
-		string fileName = manifestFile.FullName;
-
 		if (manifestFile.DirectoryName is string dir) {
 			Directory.SetCurrentDirectory(dir);
 		}
@@ -377,7 +373,7 @@ internal static partial class Igarashi {
 		byte[] output = [];
 
 		do {
-			retcode = AssembleOne(manifest, ref output);
+			AssembleOne(manifest, ref output);
 
 			Helpers.DrainKeyBuffer();
 
@@ -431,9 +427,11 @@ internal static partial class Igarashi {
 
 		} while (redoAssembly);
 
-		return retcode;
+		return Exit_Good;
 
-		int AssembleOne(ManifestContainer manifest, ref byte[] rom) {
+		///////////////////////////////////////////////////////////////////////////////
+
+		void AssembleOne(ManifestContainer manifest, ref byte[] rom) {
 			Assembler? assembler = null;
 
 			try {
@@ -442,7 +440,7 @@ internal static partial class Igarashi {
 
 				if (!manifest.ManifestGood) {
 					BadNotice("Aborting assembly while errors are present.");
-					return Exit_Error;
+					return;
 				}
 
 				assembler = manifest.GetAssembler();
@@ -462,7 +460,7 @@ internal static partial class Igarashi {
 				// Write the ROM
 				if (!manifest.TryGetOutputStream(out var romstream)) {
 					BadNotice("Problem loading output stream.");
-					return Exit_Error;
+					return;
 				}
 
 				romstream.Clear();
@@ -487,14 +485,14 @@ internal static partial class Igarashi {
 
 				if (manifest.TryGetDiffFile(out var diffRom)) {
 					AddOutputHeader();
-					CreateDifferenceFile(rom, diffRom, fileName, assembler.OffsetToAddress);
+					CreateDifferenceFile(rom, diffRom, manifest.FileName, assembler.OffsetToAddress);
 				}
 
 				manifest.TryExportSymbols();
 
 				PostErrors(assembler);
 
-				return manifest.ManifestGood ? Exit_Good : Exit_Error;
+				return;
 
 				//////////////////////////////////////////////////////////////////
 
@@ -516,7 +514,6 @@ internal static partial class Igarashi {
 				}
 
 				FatalError(e);
-				return Exit_Error;
 			}
 		}
 	}
