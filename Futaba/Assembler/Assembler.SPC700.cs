@@ -877,7 +877,7 @@ unsafe partial class Assembler {
 				return (SPC700Target.Empty, MathHelpers.InvalidExpression);
 			}
 
-			char l1 = mstr.First;
+			char l1 = mstr.GetUnchecked(0);
 
 			if (mlen is 1) {
 				char f1 = l1.FastUpper();
@@ -886,8 +886,8 @@ unsafe partial class Assembler {
 				if (f1 is 'Y') return (SPC700Target.Y, MathHelpers.InvalidExpression);
 				if (f1 is 'C') return (SPC700Target.C, MathHelpers.InvalidExpression);
 				if (l1 is SPLAT) return (SPC700Target.SPLAT, MathHelpers.InvalidExpression);
-				if (l1 is BTYS) return (SPC700Target.BTYS, MathHelpers.InvalidExpression);
 				if (l1 is JNOP) return (SPC700Target.JNOP, MathHelpers.InvalidExpression);
+				if (l1 is BTYS) return (SPC700Target.BTYS, MathHelpers.InvalidExpression);
 			} else if (mlen is 2) {
 				char f1 = l1.FastUpper();
 				if (f1 is 'S') {
@@ -925,54 +925,77 @@ unsafe partial class Assembler {
 
 					return (SPC700Target.Invalid, MathHelpers.InvalidExpression);
 				}
-
-				char mlast = mstr.Last;
-
-				if (mlast.CiIs('Y')) {
-					if (mstr[^2] is '+' && mstr[^3] is ')') {
-						mstr = mstr.SliceEndsAndTrim(1, 3);
-
-						return size switch {
-							SizeToken.B => (SPC700Target.DirectPageIndirectY, ParseOperand(mstr)),
-							SizeToken.W => (SPC700Target.Invalid, ParseOperand(mstr)),
-							_ => (SPC700Target.AmbiguousIndirectY, ParseOperand(mstr))
-						};
-					}
-				} else if (mlast is ')') {
-					if (mstr[^3] is '+' && mstr[^2].CiIs('X')) {
-						mstr = mstr.SliceEndsAndTrim(1, 3);
-
-						return size switch {
-							SizeToken.B => (SPC700Target.DirectPageIndirectX, ParseOperand(mstr)),
-							SizeToken.W => (SPC700Target.AbsoluteIndirectIndexedX, ParseOperand(mstr)),
-							_ => (SPC700Target.AmbiguousIndirectX, ParseOperand(mstr))
-						};
-					}
-				}
-
-				return (SPC700Target.Invalid, MathHelpers.InvalidExpression);
 			}
 
-			if (mstr[^2] is '+') {
-				char mla = mstr.Last.FastUpper();
+			//
+			// test for indexed variants
+			//
 
-				if (mla is 'X') {
-					mstr = mstr.SliceEndsAndTrim(0, 2);
-					return size switch {
-						SizeToken.B => (SPC700Target.DirectPageIndexedX, ParseOperand(mstr)),
-						SizeToken.W => (SPC700Target.AbsoluteIndexedX, ParseOperand(mstr)),
-						_ => (SPC700Target.AmbiguousX, ParseOperand(mstr))
-					};
+			if (mstr.HasIndexer(IndexTokenSPC700, out char indR, out OperandString indstr)) {
+				//
+				// test for expr+Y and (expr)+Y
+				//
+				if (indR is YRegister) {
+					if (indstr.IsEntirelyParenthesized(out OperandString indSlice)) {
+						return size switch {
+							SizeToken.B => (SPC700Target.DirectPageIndirectY, ParseOperand(indSlice)),
+							SizeToken.W => (SPC700Target.Invalid, ParseOperand(indSlice)),
+							_ => (SPC700Target.AmbiguousIndirectY, ParseOperand(indSlice))
+						};
+					} else {
+						return size switch {
+							SizeToken.B => (SPC700Target.DirectPageIndexedY, ParseOperand(indstr)),
+							SizeToken.W => (SPC700Target.AbsoluteIndexedY, ParseOperand(indstr)),
+							_ => (SPC700Target.AmbiguousY, ParseOperand(indstr))
+						};
+					}
+				} else if (indR is XRegister) {
+					//
+					// test for expr+X and (expr)+X
+					// the latter is invalid, but we'll parse it for syntax
+					//
+					if (indstr.IsEntirelyParenthesized(out OperandString indSlice)) {
+						// parse it to be nice :)
+						return (SPC700Target.Invalid, ParseOperand(indSlice));
+					} else {
+						return size switch {
+							SizeToken.B => (SPC700Target.DirectPageIndexedX, ParseOperand(indstr)),
+							SizeToken.W => (SPC700Target.AbsoluteIndexedX, ParseOperand(indstr)),
+							_ => (SPC700Target.AmbiguousX, ParseOperand(indstr))
+						};
+					}
+				}
+			}
+
+			//
+			// test for indirect invariants
+			//
+
+			if (mstr.IsEntirelyParenthesized(out indstr)) {
+				//
+				// test for (expr+X) and (expr+Y)
+				// test for expr+X and (expr)+X
+				// the latter is invalid, but we'll parse it for syntax
+				//
+				if (indstr.HasIndexer(IndexTokenSPC700, out indR, out OperandString indSlice)) {
+					if (indR is XRegister) {
+						return size switch {
+							SizeToken.B => (SPC700Target.DirectPageIndirectX, ParseOperand(indSlice)),
+							SizeToken.W => (SPC700Target.AbsoluteIndirectIndexedX, ParseOperand(indSlice)),
+							_ => (SPC700Target.AmbiguousIndirectX, ParseOperand(indSlice))
+						};
+
+					} else if (indR is YRegister) {
+						return (SPC700Target.Invalid, ParseOperand(indSlice));
+					}
 				}
 
-				if (mla is 'Y') {
-					mstr = mstr.SliceEndsAndTrim(0, 2);
-					return size switch {
-						SizeToken.B => (SPC700Target.DirectPageIndexedY, ParseOperand(mstr)),
-						SizeToken.W => (SPC700Target.AbsoluteIndexedY, ParseOperand(mstr)),
-						_ => (SPC700Target.AmbiguousY, ParseOperand(mstr))
-					};
-				}
+				//
+				// don't allow (expr)
+				// that could be confused with indirect modes
+				//
+
+				return (SPC700Target.Invalid, ParseOperand(indstr));
 			}
 
 			return size switch {

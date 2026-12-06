@@ -128,6 +128,23 @@ internal unsafe readonly struct OperandString {
 		}
 	}
 
+	public bool IsEntirelyParenthesized(out OperandString newSlice) {
+		char* end = _end;
+		char* start = _start;
+
+		if (start[0] is '(' && end[-1] is ')') {
+			if (FastRead.SkipToMatchingParenthesis(ref start, end)) {
+				if (++start == end) {
+					newSlice = SliceBothEnds(1, 1);
+					return true;
+				}
+			}
+		}
+
+		newSlice = default;
+		return false;
+	}
+
 	public bool HasIndexer(char token, out char register, out OperandString newSlice) {
 		char* search = _end;
 		char* thestart = _start;
@@ -154,7 +171,6 @@ internal unsafe readonly struct OperandString {
 
 		newSlice = new(thestart, search + 1);
 		return true;
-
 	}
 
 	public bool HasSpecificIndexer(char token, char register, out OperandString newSlice) {
