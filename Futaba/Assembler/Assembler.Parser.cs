@@ -26,6 +26,7 @@ unsafe partial class Assembler {
 			// clear file watchers
 
 			// TODO consider tracking how many consecutive runs a watcher is unused for then disposing of it
+			// TODO instead of clearing, have it specifically remove/tag unused files (maybe move to later for that)
 			foreach (FileWatcher watcher in _watchedFiles.Values) {
 				if (watcher.IsEmpty) {
 					watcher.Enabled = false;
@@ -37,7 +38,10 @@ unsafe partial class Assembler {
 			MessageOut.Reset();
 			ErrorOut.Reset();
 
+			//
 			// reset the assembler's state
+			//
+
 			ErrorCount = 0;
 			WarningCount = 0;
 			ErrorLine = null;
@@ -70,7 +74,10 @@ unsafe partial class Assembler {
 			_inProvenance = false;
 			_nextAllocBlockStart = -1;
 
-			// reset symbols
+			//
+			// reset symbols and variables
+			//
+
 			_symbols.Clear();
 			_symbols.CopyEntries(_initialSymbols);
 
@@ -96,10 +103,17 @@ unsafe partial class Assembler {
 
 			RequiredInitAndCleanUp();
 
+			//
 			// reset source state
+			//
+
 			_context = ContextMode.Code;
 			TransferSourceControl(entry);
 			_previousState = null; // This must occur after TransferSourceControl!
+
+			//
+			// assembly
+			//
 
 			StartAssembly();
 
@@ -398,7 +412,6 @@ unsafe partial class Assembler {
 					if (DemandSpaceWithError() && TryReadRestAsExpression(ORG, SymbolContext.RomAddress, out IExpressionReturn orgpc)) {
 						TryMovePC(orgpc);
 					}
-
 					return;
 
 				case SITE:
@@ -415,7 +428,6 @@ unsafe partial class Assembler {
 							}
 						}
 					}
-
 					return;
 
 				case SAFEORG:
@@ -423,7 +435,6 @@ unsafe partial class Assembler {
 						WarnCounter(safeorg.ValueInt32, _pc);
 						TryMovePC(safeorg);
 					}
-
 					return;
 
 				case WARNPC:
@@ -431,7 +442,6 @@ unsafe partial class Assembler {
 					if (DemandSpaceWithError() && TryReadRestAsExpression(GUARDPC, SymbolContext.RomAddress, out IExpressionReturn warnpc)) {
 						WarnCounter(warnpc.ValueInt32, _pc);
 					}
-
 					return;
 
 				case WARNSITE:
@@ -439,14 +449,12 @@ unsafe partial class Assembler {
 					if (DemandSpaceWithError() && TryReadRestAsExpression(GUARDSITE, SymbolContext.Provenance, out IExpressionReturn warnsite)) {
 						WarnCounter(warnsite.ValueInt32, Provenance);
 					}
-
 					return;
 
 				case SKIP:
 					if (DemandSpaceWithError() && TryReadRestAsExpression(SKIP, SymbolContext.Default, out IExpressionReturn skipSize)) {
 						Skip(skipSize.ValueInt32);
 					}
-
 					return;
 
 				case SKIPTO:
@@ -575,7 +583,6 @@ unsafe partial class Assembler {
 					if (HandleMoreDirectives(directiveLower)) {
 						return; // exit if directive was handled
 					}
-
 					break; // otherwise fall through to the error
 			}
 		}
@@ -688,7 +695,7 @@ unsafe partial class Assembler {
 
 	/// <summary>
 	/// Things that should be done both before and after assembly
-	/// to clean up allocations and maintain a consistent public state.
+	/// to clean up allocations and maintain a consistent state.
 	/// </summary>
 	private protected virtual void RequiredInitAndCleanUp() {
 		_currentEncoder = SnesEncoder.ASCII;

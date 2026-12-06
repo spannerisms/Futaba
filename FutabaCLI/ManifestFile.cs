@@ -41,7 +41,7 @@ internal abstract class ManifestFile : IDisposable {
 				FileMode.Open,
 				FileAccess.Read,
 				FileShare.ReadWrite | FileShare.Delete | FileShare.Inheritable,
-				FileOptions.SequentialScan | FileOptions.Asynchronous
+				FileOptions.SequentialScan
 			);
 			error = null;
 			return ret;
@@ -58,7 +58,7 @@ internal abstract class ManifestFile : IDisposable {
 				FileMode.OpenOrCreate,
 				FileAccess.ReadWrite,
 				FileShare.ReadWrite | FileShare.Delete | FileShare.Inheritable,
-				FileOptions.SequentialScan | FileOptions.Asynchronous
+				FileOptions.SequentialScan
 			);
 			error = null;
 			return ret;
