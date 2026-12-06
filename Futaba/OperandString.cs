@@ -54,11 +54,6 @@ internal unsafe readonly struct OperandString {
 
 	public readonly bool IsNull => _start == default;
 
-	public OperandString() {
-		_start = (char*) null;
-		_end = (char*) null;
-	}
-
 	/// <summary>
 	/// No bounds check. This should be done by other routines
 	/// </summary>
@@ -198,6 +193,10 @@ internal unsafe readonly struct OperandString {
 
 	}
 
+	/// <summary>
+	/// This isn't used directly,
+	/// but it's required to enable collection patterns on this type.
+	/// </summary>
 	public readonly OperandString Slice(int start, int length) {
 		char* newStart = _start + start;
 		char* newEnd = newStart + length;
@@ -213,19 +212,6 @@ internal unsafe readonly struct OperandString {
 		char* newEnd = _end;
 
 		Debug.Assert(start >= 0);
-
-		if (newStart >= newEnd) {
-			return default;
-		} else {
-			return new OperandString(newStart, newEnd);
-		}
-	}
-
-	public readonly OperandString SliceEnd(int trunc) {
-		char* newStart = _start;
-		char* newEnd = _end - trunc;
-
-		Debug.Assert(trunc >= 0);
 
 		if (newStart >= newEnd) {
 			return default;

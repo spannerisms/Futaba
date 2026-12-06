@@ -4,7 +4,10 @@ internal enum SourceObjectType {
 	Empty = 0,
 	SourceFile,
 
-	TrackedType,
+	/// <summary>
+	/// Values after this are unwatched and thus have special disposal concerns
+	/// </summary>
+	UnwatchedTypes,
 	Macro,
 }
 

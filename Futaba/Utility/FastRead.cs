@@ -334,17 +334,6 @@ internal static unsafe class FastRead {
 		return new(wordstart, length);
 	}
 
-	internal static int CountCharacter(char* start, char* end, char test) {
-		char* read = start;
-
-		while (read < end && *read == test) {
-			read++;
-		}
-
-		int count = (int) (read - start);
-		return count;
-	}
-
 	internal static int CountCharacter(scoped ref char* start, char* end, char test) {
 		char* read = start;
 		char* rstart = read;

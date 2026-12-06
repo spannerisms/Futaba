@@ -10,7 +10,7 @@ internal unsafe struct StringSplitter {
 	private readonly char* _start;
 	private readonly char* _end;
 	private char* _current;
-	public bool AtEnd => _current >= _end;
+	public readonly bool AtEnd => _current >= _end;
 
 	internal StringSplitter(char* start, char* end) {
 		_start = start;
@@ -21,10 +21,6 @@ internal unsafe struct StringSplitter {
 	internal StringSplitter(OperandString item) {
 		_start = item.Start;
 		_end = item.End;
-		_current = _start;
-	}
-
-	public void Reset() {
 		_current = _start;
 	}
 
@@ -166,6 +162,11 @@ internal unsafe struct StringSplitter {
 	// This type also behaves as OperandString's enumerator,
 	// because it has everything required already
 	public readonly char Current => *_current;
+
+	public void Reset() {
+		_current = _start;
+	}
+
 	public bool MoveNext() {
 		char* read = _current + 1;
 

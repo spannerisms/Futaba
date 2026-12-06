@@ -711,7 +711,7 @@ unsafe partial class Assembler {
 	}
 
 	private void TransferSourceControl(SourceObject source) {
-		if (source.SourceType > SourceObjectType.TrackedType) {
+		if (source.SourceType > SourceObjectType.UnwatchedTypes) {
 			_loadedSourceObjects.Add(source);
 		}
 

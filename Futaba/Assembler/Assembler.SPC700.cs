@@ -1454,7 +1454,6 @@ file sealed class SpcTcallInstruction(IExpressionReturn item) : IExpressionRetur
 }
 
 file enum SPC700Target : int {
-	NotGiven = 0,
 	Invalid,
 
 	Empty,
@@ -1473,7 +1472,6 @@ file enum SPC700Target : int {
 	C,
 
 	Immediate,
-	Relative,
 
 	XIndirect,
 	XIndirectIncrement,

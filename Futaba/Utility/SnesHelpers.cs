@@ -85,21 +85,9 @@ internal static class SnesHelpers {
 		return offset + 0xC0_0000;
 	}
 
-
-
 	[DebuggerStepThrough]
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	internal static ushort FixBigEndian(ushort value) {
-		if (BitConverter.IsLittleEndian) {
-			return value;
-		} else {
-			return BinaryPrimitives.ReverseEndianness(value);
-		}
-	}
-
-	[DebuggerStepThrough]
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	internal static uint FixBigEndian(uint value) {
 		if (BitConverter.IsLittleEndian) {
 			return value;
 		} else {
