@@ -332,6 +332,8 @@ internal sealed class ManifestContainer : ManifestFile {
 
 		string entryPoint = GetFileName(fileEntry.Value);
 
+		OutputPath = outputPath;
+
 		if (RomHeader.TryGetMapperMode(mapMode.Value, out var modeEnum)) {
 			if (Assembler is null
 				|| Assembler.Mapper != modeEnum
@@ -663,160 +665,154 @@ internal sealed class ManifestContainer : ManifestFile {
 		_myWatcher?.WatchFile(this);
 
 		_assemblerNeedsUpdating = true;
-		char[]? buffer = null;
 
-		try {
-			_manifestArguments.Clear();
-			_variables.Clear();
-			_symbols.Clear();
+		_manifestArguments.Clear();
+		_variables.Clear();
+		_symbols.Clear();
 
-			var ManifestWordsSpan = ManifestOption.ManifestKeywords.GetAlternateLookup<ReadOnlySpan<char>>();
+		var ManifestWordsSpan = ManifestOption.ManifestKeywords.GetAlternateLookup<ReadOnlySpan<char>>();
 
-			Igarashi.Notice("Parsing manifest file...");
+		Igarashi.Notice("Parsing manifest file...");
 
-			ManifestGood = true;
+		ManifestGood = true;
 
-			int lineNum = 0; // 0 to start at 1 because it increments at the beginning of the loop for simplicity
+		int lineNum = 0; // 0 to start at 1 because it increments at the beginning of the loop for simplicity
 
-			Dictionary<string, ManifestOption>.AlternateLookup<ReadOnlySpan<char>>? cmdset = null;
+		Dictionary<string, ManifestOption>.AlternateLookup<ReadOnlySpan<char>>? cmdset = null;
 
-			foreach (var lineElement in _manifestContents.EnumerateLines()) {
-				var line = lineElement.TrimEnd();
+		foreach (var lineElement in _manifestContents.EnumerateLines()) {
+			var line = lineElement.TrimEnd();
 
-				lineNum++;
+			lineNum++;
 
-				if (lineNum is 1) {
-					if (line.Equals("[FUTABA:assemble]", StringComparison.OrdinalIgnoreCase)) {
-						continue;
-					}
-
-					ManifestErrorNoLine("Manifest files must begin with '[FUTABA:assemble]'");
-					return;
-				}
-
-				line = line.Trim();
-
-				if (line.IsEmpty || line.StartsWith(';')) {
+			if (lineNum is 1) {
+				if (line.Equals("[FUTABA:assemble]", StringComparison.OrdinalIgnoreCase)) {
 					continue;
 				}
 
-				int equalsAt = line.IndexOf('=');
+				ManifestErrorNoLine("Manifest files must begin with '[FUTABA:assemble]'");
+				return;
+			}
 
-				if (equalsAt >= 0) {
-					ReadOnlySpan<char> cmdName = line[..equalsAt].Trim();
+			line = line.Trim();
 
-					if (cmdName.Length is 0) {
-						ManifestError("Missing command name.", lineNum);
+			if (line.IsEmpty || line.StartsWith(';')) {
+				continue;
+			}
+
+			int equalsAt = line.IndexOf('=');
+
+			if (equalsAt >= 0) {
+				ReadOnlySpan<char> cmdName = line[..equalsAt].Trim();
+
+				if (cmdName.Length is 0) {
+					ManifestError("Missing command name.", lineNum);
+					continue;
+				}
+
+				var cmdVal = (equalsAt + 1) == line.Length ? [] : line[(equalsAt+1)..].Trim();
+
+				char ftok = cmdName[0];
+
+				if (ftok is '#') { // Symbol assignment
+					string symName = new(cmdName[1..]);
+
+					if (symName.IsWhiteSpace()) {
+						ManifestError("Missing symbol name", lineNum);
 						continue;
 					}
 
-					var cmdVal = (equalsAt + 1) == line.Length ? [] : line[(equalsAt+1)..].Trim();
-
-					char ftok = cmdName[0];
-
-					if (ftok is '#') { // Symbol assignment
-						string symName = new(cmdName[1..]);
-
-						if (symName.IsWhiteSpace()) {
-							ManifestError("Missing symbol name", lineNum);
-							continue;
-						}
-
-						if (cmdVal.IsWhiteSpace()) {
-							continue;
-						}
-
-						if (_symbols.ContainsKey(symName)) {
-							ManifestWarning($"Duplicate declaration for symbol {symName}.", lineNum);
-						}
-
-						if (Helpers.TryParseValue(cmdVal, out decimal symval)) {
-							if (AssignedSymbol.TryCreate(symName, symval, out var assym, out var symerr)) {
-								_symbols.Add(symName, assym);
-							} else {
-								ManifestError(symerr, lineNum);
-							}
-						} else {
-							ManifestError($"Invalid symbol assignment: {cmdVal}", lineNum);
-						}
-
-					} else if (ftok is '!') { // Variable assignment
-						string varName = new(cmdName[1..]);
-
-						if (varName.IsWhiteSpace()) {
-							ManifestError("Missing symbol name", lineNum);
-							continue;
-						}
-
-						if (_variables.ContainsKey(varName)) {
-							ManifestWarning($"Duplicate declaration for variable !{varName}.", lineNum);
-						}
-
-						if (cmdVal.IsWhiteSpace()) {
-							continue;
-						}
-
-						if (cmdVal is ['"', .. var contents, '"']) {
-							if (Variable.TryCreate(varName, contents, out var addVar, out var varErr)) {
-								_variables.Add(varName, addVar);
-							} else {
-								ManifestError(varErr, lineNum);
-							}
-						} else if (Helpers.TryParseValue(cmdVal, out decimal varVal)) {
-							if (Variable.TryCreate(varName, varVal, out var addVar, out var varErr)) {
-								_variables.Add(varName, addVar);
-							} else {
-								ManifestError(varErr, lineNum);
-							}
-						} else {
-							ManifestError("Invalid variable assignment. Must use constant decimal, hex, or binary value, or string enclosed in quotes.", lineNum);
-						}
-
-						// Commands
-					} else {
-						if (cmdset is not Dictionary<string, ManifestOption>.AlternateLookup<ReadOnlySpan<char>> cmdset2) {
-							ManifestError("Not in any category.", lineNum);
-						} else {
-							if (cmdset2.TryGetValue(cmdName, out var cmdReal)) {
-								if (cmdVal.IsWhiteSpace()) {
-									ManifestWarning($"Ignoring empty key", lineNum);
-
-								} else {
-									ref var addItem = ref CollectionsMarshal.GetValueRefOrAddDefault(_manifestArguments, cmdReal.Name, out bool existed);
-
-									if (!existed) {
-										addItem = new(lineNum, new string(cmdVal));
-									} else {
-										ManifestWarning($"Ignoring duplicate key: {cmdReal.Name}", lineNum);
-									}
-								}
-							} else {
-								ManifestError("Unrecognized command name.", lineNum);
-							}
-						}
+					if (cmdVal.IsWhiteSpace()) {
+						continue;
 					}
-				} else {
-					if (line[0] is '#' or '!') {
-						ManifestError($"Missing assignment: '{line}'", lineNum);
-					} else if (line[^1] is ':') {
-						ReadOnlySpan<char> catName = line[..^1];
 
-						if (ManifestWordsSpan.TryGetValue(catName, out var catter)) {
-							cmdset = catter.GetAlternateLookup<ReadOnlySpan<char>>();
+					if (_symbols.ContainsKey(symName)) {
+						ManifestWarning($"Duplicate declaration for symbol {symName}.", lineNum);
+					}
+
+					if (Helpers.TryParseValue(cmdVal, out decimal symval)) {
+						if (AssignedSymbol.TryCreate(symName, symval, out var assym, out var symerr)) {
+							_symbols.Add(symName, assym);
 						} else {
-							ManifestError($"Unrecognized category name: '{catName}'", lineNum);
+							ManifestError(symerr, lineNum);
 						}
-
 					} else {
-						ManifestError($"Syntax error: '{line}'", lineNum);
+						ManifestError($"Invalid symbol assignment: {cmdVal}", lineNum);
+					}
+
+				} else if (ftok is '!') { // Variable assignment
+					string varName = new(cmdName[1..]);
+
+					if (varName.IsWhiteSpace()) {
+						ManifestError("Missing symbol name", lineNum);
+						continue;
+					}
+
+					if (_variables.ContainsKey(varName)) {
+						ManifestWarning($"Duplicate declaration for variable !{varName}.", lineNum);
+					}
+
+					if (cmdVal.IsWhiteSpace()) {
+						continue;
+					}
+
+					if (cmdVal is ['"', .. var contents, '"']) {
+						if (Variable.TryCreate(varName, contents, out var addVar, out var varErr)) {
+							_variables.Add(varName, addVar);
+						} else {
+							ManifestError(varErr, lineNum);
+						}
+					} else if (Helpers.TryParseValue(cmdVal, out decimal varVal)) {
+						if (Variable.TryCreate(varName, varVal, out var addVar, out var varErr)) {
+							_variables.Add(varName, addVar);
+						} else {
+							ManifestError(varErr, lineNum);
+						}
+					} else {
+						ManifestError("Invalid variable assignment. Must use constant decimal, hex, or binary value, or string enclosed in quotes.", lineNum);
+					}
+
+					// Commands
+				} else {
+					if (cmdset is not Dictionary<string, ManifestOption>.AlternateLookup<ReadOnlySpan<char>> cmdset2) {
+						ManifestError("Not in any category.", lineNum);
+					} else {
+						if (cmdset2.TryGetValue(cmdName, out var cmdReal)) {
+							if (cmdVal.IsWhiteSpace()) {
+								ManifestWarning($"Ignoring empty key", lineNum);
+
+							} else {
+								ref var addItem = ref CollectionsMarshal.GetValueRefOrAddDefault(_manifestArguments, cmdReal.Name, out bool existed);
+
+								if (!existed) {
+									addItem = new(lineNum, new string(cmdVal));
+								} else {
+									ManifestWarning($"Ignoring duplicate key: {cmdReal.Name}", lineNum);
+								}
+							}
+						} else {
+							ManifestError("Unrecognized command name.", lineNum);
+						}
 					}
 				}
-			}
-		} finally {
-			if (buffer is not null) {
-				ArrayPool<char>.Shared.Return(buffer);
+			} else {
+				if (line[0] is '#' or '!') {
+					ManifestError($"Missing assignment: '{line}'", lineNum);
+				} else if (line[^1] is ':') {
+					ReadOnlySpan<char> catName = line[..^1];
+
+					if (ManifestWordsSpan.TryGetValue(catName, out var catter)) {
+						cmdset = catter.GetAlternateLookup<ReadOnlySpan<char>>();
+					} else {
+						ManifestError($"Unrecognized category name: '{catName}'", lineNum);
+					}
+
+				} else {
+					ManifestError($"Syntax error: '{line}'", lineNum);
+				}
 			}
 		}
+
 	}
 
 	void AllocateBaseRom(int size) {
@@ -1030,9 +1026,7 @@ internal sealed class ManifestContainer : ManifestFile {
 	internal bool TryGetOutStreamFromKey<T>(string key, T? current, [NotNullWhen(true)] out T? stream)
 			where T : ManifestFile, IManifestFileFactory<T> {
 		if (_manifestArguments.TryGetValue(key, out var info)) {
-			string path = GetFileName(info.Value);
-
-			return TryGetOutStream(path, info.Line, current, out stream);
+			return TryGetOutStream(info.Value, info.Line, current, out stream);
 
 		} else {
 			stream = null;

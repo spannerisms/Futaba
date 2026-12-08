@@ -129,5 +129,5 @@ internal abstract class ManifestFile : IDisposable {
 		_disposed = true;
 	}
 
-	protected abstract void Subdispose(bool dispoing);
+	protected abstract void Subdispose(bool disposing);
 }
