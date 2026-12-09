@@ -1,5 +1,4 @@
-﻿global using System.Buffers;
-global using System.Diagnostics.CodeAnalysis;
+﻿global using System.Diagnostics.CodeAnalysis;
 global using Futaba;
 global using Futaba.Snes;
 global using Futaba.Symbols;
@@ -341,7 +340,7 @@ internal static partial class Igarashi {
 				WriteTimer(started, finished);
 			}
 
-			return Exit_Good;
+			return assembler.HasErrors ? Exit_Error : Exit_Good;
 
 		} catch (Exception e) {
 			FatalError(e);
@@ -372,8 +371,10 @@ internal static partial class Igarashi {
 
 		byte[] output = [];
 
+		int returnCode = Exit_Good;
+
 		do {
-			AssembleOne(manifest, ref output);
+			returnCode = AssembleOne(manifest, ref output);
 
 			Helpers.DrainKeyBuffer();
 
@@ -427,11 +428,11 @@ internal static partial class Igarashi {
 
 		} while (redoAssembly);
 
-		return Exit_Good;
+		return returnCode;
 
 		///////////////////////////////////////////////////////////////////////////////
 
-		void AssembleOne(ManifestContainer manifest, ref byte[] rom) {
+		int AssembleOne(ManifestContainer manifest, ref byte[] rom) {
 			Assembler? assembler = null;
 
 			try {
@@ -440,7 +441,7 @@ internal static partial class Igarashi {
 
 				if (!manifest.ManifestGood) {
 					BadNotice("Aborting assembly while errors are present.");
-					return;
+					return Exit_Error;
 				}
 
 				assembler = manifest.GetAssembler();
@@ -460,7 +461,7 @@ internal static partial class Igarashi {
 				// Write the ROM
 				if (!manifest.TryGetOutputStream(out var romstream)) {
 					BadNotice("Problem creating output stream.");
-					return;
+					return Exit_Error;
 				}
 
 				romstream.Clear();
@@ -492,7 +493,7 @@ internal static partial class Igarashi {
 
 				PostErrors(assembler);
 
-				return;
+				return assembler.HasErrors ? Exit_Error : Exit_Good;
 
 				//////////////////////////////////////////////////////////////////
 
@@ -514,6 +515,8 @@ internal static partial class Igarashi {
 				}
 
 				FatalError(e);
+
+				return Exit_Error;
 			}
 		}
 	}
@@ -662,6 +665,7 @@ internal static partial class Igarashi {
 			Console.WriteLine($"Differences found between output and nominal. Diff log created at '{diffFileName}'");
 		} else {
 			Console.WriteLine("No differences found between output and nominal.");
+			diffText.Delete();
 		}
 	}
 

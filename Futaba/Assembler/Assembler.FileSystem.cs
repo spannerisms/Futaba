@@ -6,7 +6,11 @@ partial class Assembler {
 	/// Multiple events may be fired per assembly.
 	/// </summary>
 	public event FileSystemEventHandler? SourceChange {
-		add => _filesChanged += value;
+		add {
+			_filesChanged -= value;
+			_filesChanged += value;
+		}
+
 		remove => _filesChanged -= value;
 	}
 
@@ -18,18 +22,13 @@ partial class Assembler {
 
 		ref var watcher = ref CollectionsMarshal.GetValueRefOrAddDefault(_watchedFiles, directoryName, out _);
 
-		if (watcher is null) {
-			watcher = new(directoryName);
-			watcher.SourceChange += RaiseSourceChangeEvent;
-
-		} else {
-			watcher.Enabled = true;
-		}
+		watcher ??= new(this, directoryName);
+		watcher.Enabled = true;
 
 		return watcher;
 	}
 
-	private void RaiseSourceChangeEvent(object sender, FileSystemEventArgs e) {
+	internal void RaiseSourceChangeEvent(object sender, FileSystemEventArgs e) {
 		if (_disposed) {
 			return;
 		}

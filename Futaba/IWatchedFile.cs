@@ -15,13 +15,10 @@ internal interface IWatchedFile : IDisposable {
 	public string? DirectoryName { get; }
 
 	public SafeFileHandle? Handle { get; }
-
-	public DateTime LastLoaded { get; }
-
 	public string? Error { get; }
 
 	public WatcherChangeTypes Change { get; set; }
-
+	public bool NeedsReloading { get; set; }
 	public bool WasUsed { get; set; }
 	public bool Disposed { get; }
 
@@ -57,14 +54,17 @@ internal interface IWatchedFile : IDisposable {
 			string path = file.FileName;
 
 			handle = TryOpenHandle(path, out error);
+			file.NeedsReloading = true;
 			return handle is not null;
 
 		} else if (file.Handle is not null) {
+			file.NeedsReloading = change != default;
 			handle = file.Handle;
 			error = null;
 			return true;
 		}
 
+		file.NeedsReloading = true;
 		handle = null;
 		error = "Invalid file handle.";
 		return false;

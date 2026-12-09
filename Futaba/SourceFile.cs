@@ -11,11 +11,11 @@ internal unsafe sealed class SourceFile : SourceObject, IWatchedFile, IWatchedFi
 	internal string ShortName { get; init; }
 	public override string ObjectName => ShortName;
 	public override string? DirectoryName { get; }
-	public DateTime LastLoaded { get; private set; } = default;
 	public string? Error { get; private set; } = null;
 	public int Length { get; private set; } = 0;
-	public WatcherChangeTypes Change { get; set; }
+	public WatcherChangeTypes Change { get; set; } = WatcherChangeTypes.Created;
 	public bool WasUsed { get; set; } = false;
+	public bool NeedsReloading { get; set; }
 	internal override SourceObjectType SourceType => SourceObjectType.SourceFile;
 	bool IWatchedFile.Disposed => _disposed;
 
@@ -55,22 +55,15 @@ internal unsafe sealed class SourceFile : SourceObject, IWatchedFile, IWatchedFi
 			Handle = null;
 
 		} else {
-			bool reload;
-
-			DateTime lastLoad = File.GetLastWriteTimeUtc(newHandle);
-
 			if (!ReferenceEquals(newHandle, Handle)) {
-				reload = true;
 				Handle?.Dispose();
 				Handle = newHandle;
-
-			} else {
-				reload = LastLoaded != lastLoad;
+				NeedsReloading = true;
 			}
 
 			Change = default;
 
-			if (reload) {
+			if (NeedsReloading) {
 				try {
 					SafeFileHandle wrapper = new(newHandle.DangerousGetHandle(), false);
 					using FileStream fstream = new(wrapper, FileAccess.Read);
@@ -91,12 +84,12 @@ internal unsafe sealed class SourceFile : SourceObject, IWatchedFile, IWatchedFi
 
 					SourceStart = _allocBlock + BufferPadding;
 
-					Length = ftext.Read(new Span<char>(SourceStart, length));
+					Length = ftext.ReadBlock(new(SourceStart, length));
 					SourceEnd = SourceStart + Length;
 
 					ApplyPadding();
 					Error = null;
-					LastLoaded = lastLoad;
+					NeedsReloading = false;
 					return;
 
 				} catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
@@ -113,6 +106,7 @@ internal unsafe sealed class SourceFile : SourceObject, IWatchedFile, IWatchedFi
 		_allocBlock = default;
 		SourceStart = default;
 		SourceEnd = default;
+		NeedsReloading = true;
 
 		Length = 0;
 	}

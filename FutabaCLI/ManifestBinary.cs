@@ -33,20 +33,13 @@ internal sealed class ManifestBinary : ManifestFile, IManifestFileFactory<Manife
 		} else {
 			Change = default;
 
-			bool reload;
-
-			DateTime lastLoad = File.GetLastWriteTimeUtc(newHandle);
-
 			if (!ReferenceEquals(newHandle, Handle)) {
-				reload = true;
+				NeedsReloading = true;
 				Handle?.Dispose();
 				Handle = newHandle;
-
-			} else {
-				reload = LastLoaded != lastLoad;
 			}
 
-			if (reload) {
+			if (NeedsReloading) {
 				try {
 					SafeFileHandle wrapper = new(Handle.DangerousGetHandle(), false);
 					using FileStream fstream = new(wrapper, FileAccess.Read);
@@ -59,7 +52,7 @@ internal sealed class ManifestBinary : ManifestFile, IManifestFileFactory<Manife
 
 					fstream.ReadExactly(Data);
 					Error = null;
-					LastLoaded = lastLoad;
+					NeedsReloading = false;
 					return LastResult = FileRefreshResult.Good;
 
 				} catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
@@ -71,6 +64,7 @@ internal sealed class ManifestBinary : ManifestFile, IManifestFileFactory<Manife
 			}
 		}
 
+		NeedsReloading = true;
 		Data = null;
 		return LastResult = FileRefreshResult.Bad;
 	}

@@ -157,6 +157,7 @@ internal sealed class ManifestContainer : ManifestFile {
 			return;
 		}
 
+		_sizeChanged = false;
 		bool forceNullFill = false;
 		bool setSize = _explicitSize;
 
@@ -599,22 +600,15 @@ internal sealed class ManifestContainer : ManifestFile {
 			Handle = null;
 
 		} else {
-			bool reload;
-
-			DateTime lastLoad = File.GetLastWriteTimeUtc(newHandle);
-
 			if (!ReferenceEquals(newHandle, Handle)) {
-				reload = true;
+				NeedsReloading = true;
 				Handle?.Dispose();
 				Handle = newHandle;
-
-			} else {
-				reload = LastLoaded != lastLoad;
 			}
 
 			Change = default;
 
-			if (reload) {
+			if (NeedsReloading) {
 				try {
 					SafeFileHandle wrapper = new(Handle.DangerousGetHandle(), false);
 					using FileStream fstream = new(wrapper, FileAccess.Read);
@@ -625,10 +619,9 @@ internal sealed class ManifestContainer : ManifestFile {
 
 					if (reader.EndOfStream) {
 						Error = null;
-						LastLoaded = lastLoad;
+						NeedsReloading = false;
 						return FileRefreshResult.Good;
 					}
-
 					ManifestErrorNoLine("Problem parsing manifest file.");
 					return FileRefreshResult.Bad;
 
@@ -641,6 +634,7 @@ internal sealed class ManifestContainer : ManifestFile {
 			}
 		}
 
+		NeedsReloading = true;
 		if (Error is not null) {
 			ManifestErrorNoLine(Error);
 		}
@@ -650,16 +644,20 @@ internal sealed class ManifestContainer : ManifestFile {
 	}
 
 	internal void ParseManifest() {
-		if (Refresh() is FileRefreshResult.Unchanged) {
+		bool good = true;
+
+		foreach (var watcher in _watchedFiles.Values) {
+			good &= watcher.Revalidate();
+		}
+
+		good &= Refresh() is FileRefreshResult.Unchanged;
+
+		if (good) {
 			return;
 		}
 
 		foreach (var watcher in _watchedFiles.Values) {
-			if (watcher.IsEmpty) {
-				watcher.Enabled = false;
-			} else {
-				watcher.Clear();
-			}
+			watcher.Clean();
 		}
 
 		_myWatcher?.WatchFile(this);
@@ -727,7 +725,8 @@ internal sealed class ManifestContainer : ManifestFile {
 					}
 
 					if (_symbols.ContainsKey(symName)) {
-						ManifestWarning($"Duplicate declaration for symbol {symName}.", lineNum);
+						ManifestWarning($"Ignoring uplicate declaration for symbol {symName}.", lineNum);
+						continue;
 					}
 
 					if (Helpers.TryParseValue(cmdVal, out decimal symval)) {
@@ -749,7 +748,8 @@ internal sealed class ManifestContainer : ManifestFile {
 					}
 
 					if (_variables.ContainsKey(varName)) {
-						ManifestWarning($"Duplicate declaration for variable !{varName}.", lineNum);
+						ManifestWarning($"Ignoring duplicate declaration for variable !{varName}.", lineNum);
+						continue;
 					}
 
 					if (cmdVal.IsWhiteSpace()) {
@@ -1016,9 +1016,9 @@ internal sealed class ManifestContainer : ManifestFile {
 		if (watcher is null) {
 			watcher = new(directoryName);
 			watcher.SourceChange += SomethingChanged;
-		} else {
-			watcher.Enabled = true;
 		}
+		
+		watcher.Enabled = true;
 
 		return watcher;
 	}

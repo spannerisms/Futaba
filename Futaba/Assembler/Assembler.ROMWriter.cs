@@ -967,6 +967,16 @@ unsafe partial class Assembler {
 		_pcPtr = _romPtr + _offset;
 	}
 
+
+	private void FinalizeAssembly() {
+		try {
+			DeallocRomBuffer();
+
+		} finally {
+			_busy = false;
+		}
+	}
+
 	/// <summary>
 	/// Clean up the unmanaged buffers.
 	/// </summary>

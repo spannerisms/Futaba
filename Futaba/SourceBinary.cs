@@ -8,10 +8,10 @@ internal unsafe sealed class SourceBinary : IWatchedFile, IWatchedFileFactory<So
 	public string FileName { get; }
 	public string? DirectoryName { get; }
 	public SafeFileHandle? Handle { get; private set; }
-	public DateTime LastLoaded { get; private set; } = default;
-	public WatcherChangeTypes Change { get; set; }
+	public WatcherChangeTypes Change { get; set; } = WatcherChangeTypes.Created;
 	public int Length { get; private set; }
 	public bool WasUsed { get; set; } = false;
+	public bool NeedsReloading { get; set; }
 	private bool _disposed = false;
 	private bool _allocated = false;
 	bool IWatchedFile.Disposed => _disposed;
@@ -44,22 +44,15 @@ internal unsafe sealed class SourceBinary : IWatchedFile, IWatchedFileFactory<So
 			Handle = null;
 
 		} else {
-			bool reload;
-
-			DateTime lastLoad = File.GetLastWriteTimeUtc(newHandle);
-
 			if (!ReferenceEquals(newHandle, Handle)) {
-				reload = true;
+				NeedsReloading = true;
 				Handle?.Dispose();
 				Handle = newHandle;
-
-			} else {
-				reload = LastLoaded != lastLoad;
 			}
 
 			Change = default;
 
-			if (reload) {
+			if (NeedsReloading) {
 				try {
 					SafeFileHandle wrapper = new(newHandle.DangerousGetHandle(), false);
 					using FileStream fstream = new(wrapper, FileAccess.Read);
@@ -79,7 +72,7 @@ internal unsafe sealed class SourceBinary : IWatchedFile, IWatchedFileFactory<So
 					_allocated = true;
 
 					fstream.ReadExactly(new Span<byte>(_allocBlock, length));
-					LastLoaded = lastLoad;
+					NeedsReloading = false;
 					return;
 
 				} catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
@@ -95,6 +88,7 @@ internal unsafe sealed class SourceBinary : IWatchedFile, IWatchedFileFactory<So
 
 		_allocBlock = default;
 		_allocated = false;
+		NeedsReloading = true;
 
 		Length = 0;
 	}

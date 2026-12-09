@@ -25,11 +25,19 @@ internal abstract class ManifestFile : IDisposable {
 	// and we don't want to get an incremental change from our own writes
 	public virtual bool RaisesEvents => true;
 
-	public DateTime LastLoaded { get; protected set; } = default;
-	public WatcherChangeTypes Change { get; set; }
+	public bool NeedsReloading { get; protected set; } = true;
+	public WatcherChangeTypes Change { get; set; } = WatcherChangeTypes.Created;
 	public FileRefreshResult LastResult { get; protected set; } = FileRefreshResult.Bad;
 
 	protected bool _disposed = false;
+
+	public void Invalidate() {
+		if (_disposed) return;
+
+		NeedsReloading = true;
+		LastResult = FileRefreshResult.Bad;
+		Change = WatcherChangeTypes.All;
+	}
 
 	protected ManifestFile(string path) {
 		Handle = TryOpenHandle(path, out _);
@@ -86,14 +94,18 @@ internal abstract class ManifestFile : IDisposable {
 
 			handle = TryOpenHandle(FileName, out var error);
 			Error = error;
+			NeedsReloading = true;
 			return handle is not null;
 
 		} else if (Handle is not null) {
+			NeedsReloading = change != default;
+
 			handle = Handle;
 			Error = null;
 			return true;
 		}
 
+		NeedsReloading = true;
 		handle = null;
 		Error = "Invalid file handle.";
 		return false;

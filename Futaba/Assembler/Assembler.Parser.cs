@@ -6,7 +6,8 @@ unsafe partial class Assembler {
 	/// <summary>
 	/// Returns whether or not this instance is busy with assembly.
 	/// </summary>
-	public bool Busy { get; private set; } = false;
+	public bool Busy => _busy;
+	private bool _busy = false;
 
 	private SourceLink? _previousState = null;
 	private SourceObject _currentSourceObject = SourceFile.Empty;
@@ -21,18 +22,13 @@ unsafe partial class Assembler {
 
 	private void TryAssembly() {
 		try {
-			Busy = true;
-
-			// clear file watchers
+			// refresh file watchers
 
 			// TODO consider tracking how many consecutive runs a watcher is unused for then disposing of it
 			// TODO instead of clearing, have it specifically remove/tag unused files (maybe move to later for that)
+#warning kinda need this to avoid race conditions where the file changes during this precise period, but not yet
 			foreach (FileWatcher watcher in _watchedFiles.Values) {
-				if (watcher.IsEmpty) {
-					watcher.Enabled = false;
-				} else {
-					watcher.Clear();
-				}
+				watcher.Revalidate();
 			}
 
 			MessageOut.Reset();
@@ -173,8 +169,6 @@ unsafe partial class Assembler {
 
 			_pcStack.Clear();
 			_provStack.Clear();
-
-			Busy = false;
 		}
 	}
 

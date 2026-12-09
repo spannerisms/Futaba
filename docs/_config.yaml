@@ -1,3 +1,5 @@
+baseurl: /Futaba
+
 aplugins:
   - jekyll-remote-theme
 

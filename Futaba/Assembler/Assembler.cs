@@ -32,7 +32,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 
 	private byte[]? _baseRom = null;
 
-	private UInt128 _randomSeed = new(0x426562656C6F7665, 0x73636865657365);
+	private UInt128 _randomSeed = new(0x426562656C6F7665, 0x7363686565736521);
 	internal readonly XoRandom _random = new(0);
 
 	// need to use private fields for these
@@ -246,7 +246,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 	/// <inheritdoc cref="ThrowIfAssembling()" path="/exception"/>
 	/// <exception cref="AssemblyAbortedException">If the assembler needs to fail fast.</exception>
 	public byte[] Assemble() {
-		ThrowIfAssembling();
+		ClaimAssembly();
 
 		try {
 			TryAssembly();
@@ -254,7 +254,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 			return [.. new ReadOnlySpan<byte>(_romPtr, CurrentRomSize)];
 
 		} finally {
-			DeallocRomBuffer();
+			FinalizeAssembly();
 		}
 	}
 
@@ -268,7 +268,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 	/// </summary>
 	/// <inheritdoc cref="Assemble()" path="//remarks|//exception"/>
 	public void Assemble(ref byte[] destination) {
-		ThrowIfAssembling();
+		ClaimAssembly();
 
 		try {
 			TryAssembly();
@@ -283,7 +283,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 			}
 
 		} finally {
-			DeallocRomBuffer();
+			FinalizeAssembly();
 		}
 	}
 
@@ -293,7 +293,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 	/// </summary>
 	/// <inheritdoc cref="Assemble()" path="//remarks|//exception"/>
 	public void AssembleToFile(string outputFilePath) {
-		ThrowIfAssembling();
+		ClaimAssembly();
 
 		try {
 			TryAssembly();
@@ -306,7 +306,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 			stream.Flush(true);
 
 		} finally {
-			DeallocRomBuffer();
+			FinalizeAssembly();
 		}
 	}
 
@@ -321,7 +321,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 	/// </summary>
 	/// <inheritdoc cref="Assemble()" path="//remarks|//exception"/>
 	public void AssembleToStream(Stream stream) {
-		ThrowIfAssembling();
+		ClaimAssembly();
 
 		try {
 			TryAssembly();
@@ -333,7 +333,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 			stream.Flush();
 
 		} finally {
-			DeallocRomBuffer();
+			FinalizeAssembly();
 		}
 	}
 
@@ -346,15 +346,23 @@ public unsafe abstract partial class Assembler : IDisposable {
 	private void ThrowIfAssembling() {
 		ObjectDisposedException.ThrowIf(_disposed, this);
 
-		if (Busy) {
-			ThrowBusy();
-
-			[DoesNotReturn]
-			[StackTraceHidden]
-			static void ThrowBusy() {
-				throw new InvalidOperationException("This action cannot be performed while assembly is occurring.");
-			}
+		if (_busy) {
+			BusyThrow();
 		}
+	}
+
+	[StackTraceHidden]
+	private void ClaimAssembly() {
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (Interlocked.CompareExchange(ref _busy, value: true, comparand: false)) {
+			BusyThrow();
+		}
+	}
+
+	[DoesNotReturn]
+	[StackTraceHidden]
+	private static void BusyThrow() {
+		throw new InvalidOperationException("This action cannot be performed while assembly is occurring.");
 	}
 
 	/// <summary>
@@ -372,7 +380,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 
 	/// <inheritdoc/>
 	protected virtual void Dispose(bool disposing) {
-		Busy = true;
+		_busy = true;
 
 		if (_disposed) {
 			return;
