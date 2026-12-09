@@ -13,8 +13,6 @@ global using static Futaba.Directives;
 // We use these a lot and I got tired of typing it out
 global using CharSpan = System.ReadOnlySpan<char>;
 
-[assembly: CLSCompliant(true)]
-
 namespace Futaba;
 
 internal static class FutabaApp {

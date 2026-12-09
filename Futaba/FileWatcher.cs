@@ -1,23 +1,32 @@
 ﻿namespace Futaba;
 
 internal sealed class FileWatcher : IDisposable {
+	// Ignores case insensitivity
+	// It's a rare thing, and if you query both "FILE" and "file",
+	// and they're the same thing, you can just eat the small I/O overhead
 	private readonly Dictionary<string, IWatchedFile?> _files = [];
-	public string DirectoryPath { get; }
 	private readonly FileSystemWatcher _watcher;
-	private bool _disposed;
-	public bool IsEmpty => _files.Count is 0;
+
+	private readonly Lock _fileLock = new();
+
+	public string DirectoryPath { get; }
+
+	private bool _hadError = false;
 
 	public bool Enabled {
 		get => _watcher.EnableRaisingEvents;
 		set => _watcher.EnableRaisingEvents = value;
 	}
 
-	public FileWatcher(string directory) {
+	private bool _disposed;
+
+	public FileWatcher(Assembler assembler, string directory) {
 		DirectoryPath = directory;
+
+		_filesChanged = assembler.RaiseSourceChangeEvent;
 
 		_watcher = new(directory, "*.*") {
 			IncludeSubdirectories = false,
-			EnableRaisingEvents = true,
 			NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime | NotifyFilters.Size,
 		};
 
@@ -25,76 +34,141 @@ internal sealed class FileWatcher : IDisposable {
 		_watcher.Deleted += OnAnyChange;
 		_watcher.Created += OnAnyChange;
 		_watcher.Renamed += OnRename;
+		_watcher.Error += OnError;
 	}
 
 	private FileSystemEventHandler? _filesChanged;
 
-	public event FileSystemEventHandler? SourceChange {
-		add => _filesChanged += value;
-		remove => _filesChanged -= value;
-	}
-
 	private void Strobe(string path, FileSystemEventArgs e) {
-		if (_files.TryGetValue(path, out var file)) {
-			file?.Change = e.ChangeType;
-			_filesChanged?.Invoke(this, e);
+		FileSystemEventHandler? handler = null;
+
+		lock (_fileLock) {
+			if (_disposed) {
+				return;
+			}
+
+			if (_files.TryGetValue(path, out var file)) {
+				if (file is { Disposed: false }) {
+					file.Change |= e.ChangeType;
+				}
+
+				handler = _filesChanged;
+			}
 		}
+
+		handler?.Invoke(this, e);
 	}
 
 	private void OnRename(object sender, RenamedEventArgs e) {
-		if (_disposed) {
-			return;
-		}
-
 		Strobe(e.OldFullPath, e);
 		Strobe(e.FullPath, e);
 	}
 
 	private void OnAnyChange(object sender, FileSystemEventArgs e) {
-		if (_disposed) {
-			return;
-		}
-
 		Strobe(e.FullPath, e);
 	}
 
-	public void WatchFile(IWatchedFile file) {
-		if (_disposed) {
-			return;
+	private void OnError(object sender, ErrorEventArgs e) {
+		FileSystemEventHandler? handler;
+
+		lock (_fileLock) {
+			if (_disposed) {
+				return;
+			}
+
+			// TODO not very robust...
+			_watcher.EnableRaisingEvents = false;
+			_watcher.InternalBufferSize = 32768;
+			_watcher.EnableRaisingEvents = true;
+			handler = _filesChanged;
+			_hadError = true;
 		}
 
-		ref var add = ref CollectionsMarshal.GetValueRefOrAddDefault(_files, file.FileName, out _);
-		add ??= file;
+		handler?.Invoke(this, new(WatcherChangeTypes.All, DirectoryPath, null));
+	}
+
+	public void WatchFile(IWatchedFile file) {
+		lock (_fileLock) {
+			if (_disposed) {
+				return;
+			}
+
+			ref var add = ref CollectionsMarshal.GetValueRefOrAddDefault(_files, file.FileName, out _);
+			add ??= file;
+		}
 	}
 
 	public void WatchFile(string name) {
-		if (_disposed) {
-			return;
-		}
+		lock (_fileLock) {
+			if (_disposed) {
+				return;
+			}
 
-		ref var add = ref CollectionsMarshal.GetValueRefOrAddDefault(_files, name, out _);
+			_ = CollectionsMarshal.GetValueRefOrAddDefault(_files, name, out _);
+		}
 	}
 
 	~FileWatcher() {
 		Dispose(false);
 	}
 
-	private void Dispose(bool disposing) {
-		if (!_disposed) {
-			if (disposing) {
-				_watcher.EnableRaisingEvents = false;
-				_watcher.Dispose();
+	public void Revalidate() {
+		lock (_fileLock) {
+			if (_disposed) {
+				return;
 			}
 
-			_files?.Clear();
-			_filesChanged = null;
+			if (_files.Count is 0) {
+				Enabled = false;
+				_hadError = false;
 
-			_disposed = true;
+			} else {
+				if (_hadError) {
+					foreach (IWatchedFile? file in _files.Values) {
+						if (file is { Disposed: false }) {
+							file.Change = WatcherChangeTypes.All;
+							file.NeedsReloading = true;
+						}
+					}
+
+					_hadError = false;
+				}
+
+				//
+				// Don't dispose when clearing.
+				// The Assembler that owns this instance
+				// is expected to take care of disposal.
+				//
+				_files.Clear();
+
+				Enabled = true;
+			}
 		}
 	}
 
-	public void Clear() {
-		_files.Clear();
+	private void Dispose(bool disposing) {
+		lock (_fileLock) {
+			if (!_disposed) {
+				_watcher.EnableRaisingEvents = false;
+				_watcher.Changed -= OnAnyChange;
+				_watcher.Deleted -= OnAnyChange;
+				_watcher.Created -= OnAnyChange;
+				_watcher.Renamed -= OnRename;
+				_watcher.Error -= OnError;
+
+				_files?.Clear();
+				_filesChanged = null;
+
+				_disposed = true;
+			} else {
+				disposing = false;
+			}
+		}
+
+		if (disposing) {
+			_watcher.Dispose();
+		}
+
 	}
 
 	public void Dispose() {

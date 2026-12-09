@@ -285,7 +285,7 @@ unsafe partial class Assembler {
 				void WriteString(string str, SnesEncoder encoder) {
 					int len = str.Length * size;
 
-					if (TestOffsetBounds(pile.PileOffset + len)) {
+					if (TestNewOffset(pile.PileOffset + len)) {
 						InsertEncodedString(pile.PileOffset, size, str, encoder);
 						AdvancePile(len);
 					}
@@ -314,18 +314,23 @@ unsafe partial class Assembler {
 			return;
 		}
 
-		IExpressionReturn plopAddress = ParseOperand(plopAddressArg);
+		IExpressionReturn ploperand = ParseOperand(plopAddressArg);
 
-		if (!plopAddress.Resolved) {
+		if (!ploperand.Resolved) {
 			Error(MsgInfo.MustBeResolvedNow(PLOP));
 			AbortCommand();
 			return;
 		}
 
+		int plopAddress = ploperand.ValueInt32;
+
+		if (!DemandRomAddress(plopAddress)) return;
+
 		if (TryGetAllocatedDataStatement(PLOP, out int size)) {
-			int plopOffset = AddressToOffset(plopAddress.ValueInt32);
+			int plopOffset = GetOffsetFromAddress(plopAddress);
 
 			bool more;
+
 			do {
 				more = ReadToNextComma(out var next);
 
@@ -359,7 +364,7 @@ unsafe partial class Assembler {
 			void WriteString(string str, SnesEncoder encoder) {
 				int len = str.Length * size;
 
-				if (TestOffsetBounds(plopOffset + len)) {
+				if (TestNewOffset(plopOffset + len)) {
 					InsertEncodedString(plopOffset, size, str, encoder);
 					AdvancePile(len);
 				}
@@ -427,7 +432,6 @@ unsafe partial class Assembler {
 
 		bool moreFiles;
 
-		// TODO needs stress testing
 		do {
 			moreFiles = ReadToNextComma(out OperandString incPath);
 
@@ -466,6 +470,7 @@ unsafe partial class Assembler {
 			if (pread >= pend) {
 				binstart = 0;
 				binend = binlen;
+
 			} else {
 				if (*pread is '[' && ((pread + 1) < pend)) {
 					char* pcheck = pend - 1;
@@ -473,35 +478,28 @@ unsafe partial class Assembler {
 					if (*pcheck is ']') {
 						var splitter = new StringSplitter(pread + 1, pcheck);
 
-						OperandString rangeR;
-
 						StringSplitResult resL = splitter.GetNextDoubleChar(':', out OperandString rangeL);
 
-						if (resL.HasFlag(StringSplitResult.Invalid)) {
+						if (resL is StringSplitResult.Invalid) {
 							Error(MsgInfo.InvalidFileRange);
 							continue;
 						}
 
-						if (!resL.HasFlag(StringSplitResult.Found)) {
+						if (resL is StringSplitResult.ReachedEnd) {
 							Error(MsgInfo.MissingAllocator);
 							continue;
 						}
 
-						if (resL.HasFlag(StringSplitResult.MoreContent)) {
-							StringSplitResult resR = splitter.GetNextDoubleChar(':', out rangeR);
+						StringSplitResult resR = splitter.GetNextDoubleChar(':', out OperandString rangeR);
 
-							if (resR.HasFlag(StringSplitResult.Invalid)) {
-								Error(MsgInfo.InvalidFileRange);
-								continue;
-							}
+						if (resL is StringSplitResult.Invalid) {
+							Error(MsgInfo.InvalidFileRange);
+							continue;
+						}
 
-							if (resR.HasFlag(StringSplitResult.MoreContent)) {
-								Error("Too many allocators");
-								continue;
-							}
-
-						} else {
-							rangeR = default;
+						if (resL is not StringSplitResult.ReachedEnd) {
+							Error("Too many allocators");
+							continue;
 						}
 
 						bool rangeGood = true;
@@ -1195,9 +1193,11 @@ unsafe partial class Assembler {
 
 				if (TrySpecialPrint(printChunk, out var printChunkStr)) {
 					formatObjects.Add(printChunkStr);
+
 				} else if (printChunk.TestIfVariable()) {
 					if (TryGetVariable(printChunk.AsSpan(1), out var vari)) {
 						formatObjects.Add(vari);
+
 					} else {
 						Warning(MsgInfo.VariableNotFound(printChunk));
 						formatObjects.Add(printChunk);
@@ -1216,8 +1216,12 @@ unsafe partial class Assembler {
 
 		try {
 			MessageOut.WriteLine(string.Format(formatString, CollectionsMarshal.AsSpan(formatObjects)));
-		} catch (Exception e) {
-			Warning("Format error: ", e.Message);
+
+		} catch (FormatException e) {
+			Warning("Formatting error", e.Message);
+
+		} catch (Exception e) when (e is IOException or UnauthorizedAccessException or ObjectDisposedException) {
+			Warning("Error writing", e.Message);
 		}
 	}
 
@@ -1730,7 +1734,7 @@ unsafe partial class Assembler {
 	private void Directive_IF() {
 		if (!DemandSpaceWithError()) return;
 
-		if (TryReadRestAsExpression(IF, SymbolContext.Default, out var ifval)) {
+		if (TryReadRestAsExpression(IFDIRECTIVE, SymbolContext.Default, out var ifval)) {
 			_scopeChain = new IfLink(_scopeChain);
 
 			if (ifval.Value.IsFalse()) {
@@ -1748,11 +1752,11 @@ unsafe partial class Assembler {
 			// so save the start of the command, in case it's an ENDIF
 			char* reading = _reading;
 			if (CaptureLineShort(out CharSpan blockLine)) {
-				if (blockLine.BeginsWithIgnoreCaseAndSpace(IF)) {
+				if (blockLine.BeginsWithIgnoreCaseAndSpace(IFDIRECTIVE)) {
 					CaptureLineContinue();
 					AbortIfBlock(); // this will also skip any ELSE inherently
 
-				} else if (blockLine.BeginsWithIgnoreCaseAndSpaceOrEnd(ELSE, out bool loneElse)) {
+				} else if (blockLine.BeginsWithIgnoreCaseAndSpaceOrEnd(ELSEDIRECTIVE, out bool loneElse)) {
 					if (!loneElse) {
 						Error(MsgInfo.CommandGarbage);
 					}
@@ -1790,7 +1794,7 @@ unsafe partial class Assembler {
 	}
 
 	private void AbortIfBlock() {
-		AbortBlock(IF, ENDIF, MsgInfo.UnclosedIf);
+		AbortBlock(IFDIRECTIVE, ENDIF, MsgInfo.UnclosedIf);
 	}
 
 	private void Directive_ELSE() {
@@ -1803,7 +1807,7 @@ unsafe partial class Assembler {
 			}
 		}
 
-		Error($"Unexpected {ELSE}");
+		Error($"Unexpected {ELSEDIRECTIVE}");
 		AbortCommand();
 	}
 
@@ -1865,7 +1869,7 @@ unsafe partial class Assembler {
 	}
 
 	private protected virtual void Directive_MMC() {
-		Error("MMC rebanking is not enabled for this mapper mode.");
+		Error("MMC rebanking is not supported by this mapper mode.");
 	}
 
 	private void Directive_BANKGUARD() {

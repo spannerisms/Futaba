@@ -276,32 +276,28 @@ unsafe partial class Assembler {
 					WriteOpW(0x4C, Provenance + 3);
 
 				} else {
-					if (opstr.First is IndirectOpen) {
-						if (opstr.Last is IndirectClose) {
-							var jmid = opstr.SliceBothEnds(1, 1);
-
-							if (jmid.HasIndexer(IndexToken65816, out char jind, out OperandString jindstr)) {
-								if (jind.CiIs(XRegister)) {
-									opval = ParseOperand(jindstr);
-
-									if (size is SizeToken.W) {
-										WriteOpW(0x7C, opval);
-										break;
-									} else if (size is SizeToken.Unspecified) {
-										WriteOpJ(0x7C, opval);
-										break;
-									}
-								}
-							} else {
-								opval = ParseOperand(jmid);
+					if (opstr.IsEntirelyParenthesized(out OperandString jmid)) {
+						if (jmid.HasIndexer(IndexToken65816, out char jind, out OperandString jindstr)) {
+							if (jind.CiIs(XRegister)) {
+								opval = ParseOperand(jindstr);
 
 								if (size is SizeToken.W) {
-									WriteOpW(0x6C, opval);
+									WriteOpW(0x7C, opval);
 									break;
 								} else if (size is SizeToken.Unspecified) {
-									WriteOpWBank00(0x6C, opval);
+									WriteOpJ(0x7C, opval);
 									break;
 								}
+							}
+						} else {
+							opval = ParseOperand(jmid);
+
+							if (size is SizeToken.W) {
+								WriteOpW(0x6C, opval);
+								break;
+							} else if (size is SizeToken.Unspecified) {
+								WriteOpWBank00(0x6C, opval);
+								break;
 							}
 						}
 					} else {
@@ -339,22 +335,18 @@ unsafe partial class Assembler {
 					break;
 
 				} else {
-					if (opstr.First is IndirectOpen) {
-						if (opstr.Last is IndirectClose) {
-							var jmid = opstr.SliceBothEnds(1, 1);
+					if (opstr.IsEntirelyParenthesized(out OperandString jmid)) {
+						if (jmid.HasIndexer(IndexToken65816, out char jind, out OperandString jindstr)) {
+							if (jind.CiIs(XRegister)) {
+								opval = ParseOperand(jindstr);
 
-							if (jmid.HasIndexer(IndexToken65816, out char jind, out OperandString jindstr)) {
-								if (jind.CiIs(XRegister)) {
-									opval = ParseOperand(jindstr);
+								if (size is SizeToken.W) {
+									WriteOpW(0xFC, opval);
+									break;
 
-									if (size is SizeToken.W) {
-										WriteOpW(0xFC, opval);
-										break;
-
-									} else if (size is SizeToken.Unspecified) {
-										WriteOpJ(0xFC, opval);
-										break;
-									}
+								} else if (size is SizeToken.Unspecified) {
+									WriteOpJ(0xFC, opval);
+									break;
 								}
 							}
 						}
@@ -481,6 +473,7 @@ unsafe partial class Assembler {
 				if (opstr.IsEmpty) {
 					MissingOperand();
 					PlaceholderOp(0xF4, 2);
+
 				} else {
 					WriteOpW(0xF4, ParseOperand(opstr));
 				}
@@ -493,8 +486,10 @@ unsafe partial class Assembler {
 				if (opstr.IsEmpty) {
 					MissingOperand();
 					PlaceholderOp(0xD4, 1);
-				} else if (opstr.First is IndirectOpen && opstr.Last is IndirectClose) {
-					WriteOpB(0xD4, ParseOperandSliced(opstr, 1, 1));
+
+				} else if (opstr.IsEntirelyParenthesized(out OperandString peimid)) {
+					WriteOpB(0xD4, ParseOperand(peimid));
+
 				} else {
 					InvalidAddressingMode();
 					PlaceholderOp(0xD4, 1);
@@ -750,9 +745,7 @@ unsafe partial class Assembler {
 				return (AddressingMode.Empty, MathHelpers.InvalidExpression);
 			}
 
-			char firstChar = argstr.GetUnchecked(0);
-
-			if (firstChar is '#') {
+			if (argstr.GetUnchecked(0) is '#') {
 				return HandleImmediate(argstr, argsize);
 			}
 
@@ -765,28 +758,22 @@ unsafe partial class Assembler {
 					return PickBWL(indstr, argsize, AddressingMode.DirectPageIndexedX, AddressingMode.AbsoluteIndexedX, AddressingMode.AbsoluteLongIndexedX);
 
 				} else if (ind is YRegister) {
-					char paren = indstr.First;
-
-					// check for indirect
-					if (paren is IndirectOpen) {
-						if (indstr.Last is IndirectClose) {
-							var opsmid = indstr.SliceBothEnds(1, 1);
-
-							// (i,S),Y
-							if (opsmid.HasSpecificIndexer(IndexToken65816, StackRelative, out OperandString indsy)) {
-								NoTokens(argsize);
-								return (AddressingMode.StackRelativeIndirectIndexedY, ParseOperand(indsy));
-
-							} else {
-								// (addr)
-								AggroDotB(argsize);
-								return (AddressingMode.DirectPageIndirectIndexedY, ParseOperand(opsmid));
-							}
-						}
-					} else if (paren is IndirectLongOpen) {
+					if (indstr.First is IndirectLongOpen) {
+						// nested so it doesn't test anything else
 						if (indstr.Last is IndirectLongClose) {
 							AggroDotB(argsize);
 							return (AddressingMode.DirectPageIndirectLongIndexedY, ParseOperandSliced(indstr, 1, 1));
+						}
+					} else if (indstr.IsEntirelyParenthesized(out OperandString indSlice)) {
+						// (i,S),Y
+						if (indSlice.HasSpecificIndexer(IndexToken65816, StackRelative, out OperandString indsy)) {
+							NoTokens(argsize);
+							return (AddressingMode.StackRelativeIndirectIndexedY, ParseOperand(indsy));
+
+						} else {
+							// (addr)
+							AggroDotB(argsize);
+							return (AddressingMode.DirectPageIndirectIndexedY, ParseOperand(indSlice));
 						}
 					}
 
@@ -799,24 +786,22 @@ unsafe partial class Assembler {
 				}
 			} else {
 				// if it has no indexers, then it's either indirect or "normal"
-				if (firstChar is IndirectOpen) {
-					if (argstr.Last is IndirectClose) {
-						var indr = argstr.SliceBothEnds(1, 1);
-
-						AggroDotB(argsize);
-
-						if (indr.HasSpecificIndexer(IndexToken65816, XRegister, out OperandString indxind)) {
-							return (AddressingMode.DirectPageIndirectIndexedX, ParseOperand(indxind));
-
-						} else {
-							return (AddressingMode.DirectPageIndirect, ParseOperand(indr));
-						}
-					}
-				} else if (firstChar is IndirectLongOpen) {
+				if (argstr.GetUnchecked(0) is IndirectLongOpen) {
+					// nested so it doesn't test anything else
 					if (argstr.Last is IndirectLongClose) {
 						AggroDotB(argsize);
 						return (AddressingMode.DirectPageIndirectLong, ParseOperandSliced(argstr, 1, 1));
 					}
+				} else if (argstr.IsEntirelyParenthesized(out OperandString indSlice)) {
+					AggroDotB(argsize);
+
+					if (indSlice.HasSpecificIndexer(IndexToken65816, XRegister, out OperandString indxind)) {
+						return (AddressingMode.DirectPageIndirectIndexedX, ParseOperand(indxind));
+
+					} else {
+						return (AddressingMode.DirectPageIndirect, ParseOperand(indSlice));
+					}
+
 				}
 
 				return PickBWL(argstr, argsize, AddressingMode.DirectPage, AddressingMode.Absolute, AddressingMode.AbsoluteLong);

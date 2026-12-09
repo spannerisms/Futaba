@@ -1,13 +1,15 @@
-﻿using System.Runtime.InteropServices;
+﻿using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace FutabaCLI;
 
-internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
+internal sealed class ManifestContainer : ManifestFile {
 	private static readonly Random s_random = new();
 
-	private readonly Dictionary<string, BinaryWatcher> _watchedFiles = [];
-	private readonly Dictionary<string, WatchedBinary> _loadedBinaries = [];
-	private readonly string _fileName = manifest.FullName;
+	private readonly Dictionary<string, ManifestWatcher> _watchedFiles = [];
+	private readonly Dictionary<string, ManifestBinary> _loadedBinaries = [];
+	private readonly ManualResetEventSlim _manifestWait = new(false);
 
 	private byte[]? _baseRomData = null;
 
@@ -16,27 +18,19 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 	private bool _explicitSize = false;
 	private bool _sizeChanged = false;
 
-	private DateTime _lastUpdated = DateTime.MinValue;
-
 	private bool _assemblerNeedsUpdating = true;
 	private bool _assemblerIsSeeded = false;
-	private bool _firedChange;
 
 	private readonly Dictionary<string, ArgInfo> _manifestArguments = [];
 	private readonly Dictionary<string, Variable> _variables = [];
 	private readonly Dictionary<string, FutabaSymbol> _symbols = [];
 
-	private FileSystemEventHandler? _filesChanged;
-	public event FileSystemEventHandler? SourceChange {
-		add => _filesChanged += value;
-		remove => _filesChanged -= value;
-	}
+	private string _manifestContents = string.Empty;
 
 	public bool ManifestGood { get; private set; } = false;
 	public bool Incremental { get; private set; }
 
-	// TODO use a different container for this (since they're written to and that breaks tracking)
-	private LoadedItem<StreamWriter>? StdOut {
+	private ManifestTextStream? StdOut {
 		get;
 		set {
 			if (ReferenceEquals(field, value)) return;
@@ -45,7 +39,7 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 		}
 	} = null;
 
-	private LoadedItem<StreamWriter>? ErrOut {
+	private ManifestTextStream? ErrOut {
 		get;
 		set {
 			if (ReferenceEquals(field, value)) return;
@@ -54,7 +48,7 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 		}
 	} = null;
 
-	private WatchedBinary? BaseRomFile {
+	private ManifestBinary? BaseRomFile {
 		get;
 		set {
 			if (ReferenceEquals(field, value)) return;
@@ -63,7 +57,7 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 		}
 	} = null;
 
-	private WatchedBinary? DiffRomFile {
+	private ManifestBinary? DiffRomFile {
 		get;
 		set {
 			if (ReferenceEquals(field, value)) return;
@@ -75,9 +69,9 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 	public string OutputPath {
 		get;
 		private set;
-	} = Path.ChangeExtension(manifest.FullName, Igarashi.RomExtension);
+	}
 
-	private LoadedItem<Stream>? OutputStream {
+	private ManifestBinaryStream? OutputStream {
 		get;
 		set {
 			if (ReferenceEquals(field, value)) return;
@@ -96,10 +90,30 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 	} = null;
 
 	private void SomethingChanged(object source, FileSystemEventArgs e) {
-		if (Incremental && !_firedChange) {
-			_firedChange = true;
-			_filesChanged?.Invoke(this, e);
+		_manifestWait.Set();
+	}
+
+	private readonly ManifestWatcher? _myWatcher;
+
+	private ManifestContainer(string path, SafeFileHandle? handle) : base(path, handle) {
+		OutputPath = Path.ChangeExtension(FileName, Igarashi.RomExtension);
+
+		_myWatcher = GetWatcher(DirectoryName);
+
+		if (_myWatcher is not null) {
+			_myWatcher?.WatchFile(this);
+			_myWatcher?.Enabled = true;
 		}
+	}
+
+	public static ManifestContainer TryCreate(FileInfo file) {
+		SafeFileHandle? handle = TryOpenHandle(file.FullName, out string? error);
+
+		ManifestContainer ret = new(file.FullName, handle) {
+			Error = error
+		};
+
+		return ret;
 	}
 
 	public Assembler GetAssembler() {
@@ -126,8 +140,14 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 			DiffRomFile = null;
 		}
 
-		if (TryGetBinaryFile("base", out var baseRomFile, out bool needsReload)) {
+		Assembler.MessageOut = StdOut?.GetWriter() ?? Console.Out;
+		Assembler.ErrorOut = ErrOut?.GetWriter() ?? Console.Error;
+
+		bool needsReload;
+
+		if (TryGetBinaryFile("base", out var baseRomFile, out FileRefreshResult result)) {
 			BaseRomFile = baseRomFile;
+			needsReload = result is not FileRefreshResult.Unchanged;
 		} else {
 			needsReload = BaseRomFile is not null;
 			BaseRomFile = null;
@@ -137,6 +157,7 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 			return;
 		}
 
+		_sizeChanged = false;
 		bool forceNullFill = false;
 		bool setSize = _explicitSize;
 
@@ -276,13 +297,13 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 	}
 
 	internal void Configure() {
-		_firedChange = false;
 		try {
 			if (ManifestGood && _assemblerNeedsUpdating) {
 				PrepAssembler();
 			}
 		} catch {
 			ManifestGood = false;
+			throw;
 		}
 	}
 
@@ -297,11 +318,22 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 			return;
 		}
 
-		if (!TryGetString("output", out var outputGet)) {
-			outputGet = Path.ChangeExtension(_fileName, Igarashi.RomExtension);
+		string outputPath;
+
+		if (TryGetArg("output", out var outputGet)) {
+			outputPath = outputGet.Value;
+
+		} else {
+			outputPath = string.Empty;
+		}
+
+		if (string.IsNullOrWhiteSpace(outputPath)) {
+			outputPath = Path.ChangeExtension(FileName, Igarashi.RomExtension);
 		}
 
 		string entryPoint = GetFileName(fileEntry.Value);
+
+		OutputPath = outputPath;
 
 		if (RomHeader.TryGetMapperMode(mapMode.Value, out var modeEnum)) {
 			if (Assembler is null
@@ -310,6 +342,7 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 
 				Igarashi.Notice("Creating assembler...");
 				Assembler = Assembler.CreateAssemblerWithMapper(modeEnum, entryPoint);
+				Assembler.SourceChange += SomethingChanged;
 			}
 		} else {
 			ManifestError($"Invalid mapper mode: {mapMode.Value}", mapMode.Line);
@@ -321,13 +354,10 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 		Assembler.ClearInitialSymbols();
 		Assembler.ClearInitialVariables();
 
-		// needs relative path
-		OutputPath = GetFileName(outputGet);
-
-		if (OutputStream is null || OutputStream.Reload(OutputPath)) {
-			OutputStream?.Dispose();
-
-			OutputStream = new(outputGet, Helpers.WaitForAndCreateStream(outputGet));
+		if (TryGetOutStream(outputPath, outputGet.Line, OutputStream, out var newOutStream)) {
+			OutputStream = newOutStream;
+		} else {
+			OutputStream = null;
 		}
 
 		if (TryGetArg("coprocessor", out var coprocessor)
@@ -497,48 +527,28 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 		}
 		Assembler.OverflowAction = overflowAction;
 
-		if (TryGetFileInfo("stdout", out var stdoutGet, out int stdoutLine)) {
-			if (StdOut?.Reload(stdoutGet) ?? true) {
-				try {
-					StdOut = new(stdoutGet.FullName, new(Helpers.WaitForAndCreateStream(stdoutGet)));
-				} catch (Exception e) {
-					StdOut = null;
-					ProblemLoadingFile(e, stdoutLine);
-				}
-			}
+		if (TryGetOutStreamFromKey("stdout", StdOut, out var stdoutGet)) {
+			StdOut = stdoutGet;
+
 		} else {
 			StdOut = null;
 		}
 
-		Assembler.MessageOut = StdOut?.Item ?? Console.Out;
+		if (TryGetOutStreamFromKey("errorout", ErrOut, out var erroutGet)) {
+			ErrOut = erroutGet;
 
-		if (TryGetFileInfo("errorout", out var erroroutGet, out int erroroutLine)) {
-			if (ErrOut?.Reload(erroroutGet) ?? true) {
-				try {
-					ErrOut = new(erroroutGet.FullName, new(Helpers.WaitForAndCreateStream(erroroutGet)));
-				} catch (Exception e) {
-					ErrOut = null;
-					ProblemLoadingFile(e, erroroutLine);
-				}
-			}
 		} else {
 			ErrOut = null;
 		}
 
-		Assembler.ErrorOut = ErrOut?.Item ?? Console.Error;
 		Incremental = Assembler.Incremental = GetBoolOrDefault("incremental", false, out _);
-
-		if (Incremental) {
-			Assembler.SourceChange += SomethingChanged;
-		} else {
-			Assembler.SourceChange -= SomethingChanged;
-		}
 
 		_assemblerNeedsUpdating = false;
 	}
 
 	internal bool TryGetOutputStream([NotNullWhen(true)] out Stream? outStream) {
-		outStream = OutputStream?.Item;
+		OutputStream?.Refresh();
+		outStream = OutputStream?.Stream;
 
 		return outStream is not null;
 	}
@@ -579,213 +589,230 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 		return ret ?? string.Empty;
 	}
 
-	internal bool TryGetFileInfo(string key, [NotNullWhen(true)] out FileInfo? value, out int line) {
-		if (_manifestArguments.TryGetValue(key, out var info)) {
-			line = info.Line;
-			value = new(GetFileName(info.Value));
-			return true;
-		} else {
-			line = 0;
-			value = null;
-			return false;
-		}
-	}
-
 	private bool TryGetArg(string key, [NotNullWhen(true)] out ArgInfo value) {
 		return _manifestArguments.TryGetValue(key, out value);
 	}
 
-	internal void ParseManifest() {
-		var update = File.GetLastWriteTimeUtc(_fileName);
+	public override FileRefreshResult Refresh() {
+		if (!RevalidateHandle(out var newHandle)) {
+			newHandle?.Dispose();
+			Handle?.Dispose();
+			Handle = null;
 
-		if (update == _lastUpdated) {
+		} else {
+			if (!ReferenceEquals(newHandle, Handle)) {
+				NeedsReloading = true;
+				Handle?.Dispose();
+				Handle = newHandle;
+			}
+
+			Change = default;
+
+			if (NeedsReloading) {
+				try {
+					SafeFileHandle wrapper = new(Handle.DangerousGetHandle(), false);
+					using FileStream fstream = new(wrapper, FileAccess.Read);
+					using StreamReader reader = new(fstream);
+
+					fstream.Position = 0;
+					_manifestContents = reader.ReadToEnd();
+
+					if (reader.EndOfStream) {
+						Error = null;
+						NeedsReloading = false;
+						return FileRefreshResult.Good;
+					}
+					ManifestErrorNoLine("Problem parsing manifest file.");
+					return FileRefreshResult.Bad;
+
+				} catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+					Error = e.Message;
+				}
+			} else {
+				Error = null;
+				return FileRefreshResult.Unchanged;
+			}
+		}
+
+		NeedsReloading = true;
+		if (Error is not null) {
+			ManifestErrorNoLine(Error);
+		}
+
+		_manifestContents = string.Empty;
+		return FileRefreshResult.Bad;
+	}
+
+	internal void ParseManifest() {
+		bool good = true;
+
+		foreach (var watcher in _watchedFiles.Values) {
+			good &= watcher.Revalidate();
+		}
+
+		good &= Refresh() is FileRefreshResult.Unchanged;
+
+		if (good) {
 			return;
 		}
 
-		var oldWatchers = _watchedFiles;
-
-		foreach (var watcher in oldWatchers.Values) {
-			if (watcher.IsEmpty) {
-				watcher.Enabled = false;
-			} else {
-				watcher.Clear();
-			}
+		foreach (var watcher in _watchedFiles.Values) {
+			watcher.Clean();
 		}
 
-		_lastUpdated = update;
+		_myWatcher?.WatchFile(this);
+
 		_assemblerNeedsUpdating = true;
-		char[]? buffer = null;
 
-		try {
-			_manifestArguments.Clear();
-			_variables.Clear();
-			_symbols.Clear();
+		_manifestArguments.Clear();
+		_variables.Clear();
+		_symbols.Clear();
 
-			var ManifestWordsSpan = ManifestOption.ManifestKeywords.GetAlternateLookup<ReadOnlySpan<char>>();
+		var ManifestWordsSpan = ManifestOption.ManifestKeywords.GetAlternateLookup<ReadOnlySpan<char>>();
 
-			// TODO switch to a handle
-			using var reader = new StreamReader(_fileName, ManifestFileStreamOptions);
+		Igarashi.Notice("Parsing manifest file...");
 
-			Igarashi.Notice("Parsing manifest file...");
+		ManifestGood = true;
 
-			int len = (int) reader.BaseStream.Length;
+		int lineNum = 0; // 0 to start at 1 because it increments at the beginning of the loop for simplicity
 
-			buffer = ArrayPool<char>.Shared.Rent(len * 4); // safe upper bound: UTF-8, never decodes to more chars than input bytes
+		Dictionary<string, ManifestOption>.AlternateLookup<ReadOnlySpan<char>>? cmdset = null;
 
-			reader.BaseStream.Position = 0;
+		foreach (var lineElement in _manifestContents.EnumerateLines()) {
+			var line = lineElement.TrimEnd();
 
-			int didRead = reader.ReadBlock(buffer);
+			lineNum++;
 
-			if (!reader.EndOfStream) {
-				ManifestErrorNoLine("Problem parsing manifest file.");
-				return;
-			}
-
-			ManifestGood = true;
-
-			ReadOnlySpan<char> fileBuffer = buffer.AsSpan(0, didRead);
-
-			int lineNum = 0; // 0 to start at 1 because it increments at the beginning of the loop for simplicity
-
-			Dictionary<string, ManifestOption>.AlternateLookup<ReadOnlySpan<char>>? cmdset = null;
-
-			foreach (var lineElement in fileBuffer.EnumerateLines()) {
-				var line = lineElement.TrimEnd();
-
-				lineNum++;
-
-				if (lineNum is 1) {
-					if (line.Equals("[FUTABA:assemble]", StringComparison.OrdinalIgnoreCase)) {
-						continue;
-					}
-
-					ManifestErrorNoLine("Manifest files must begin with '[FUTABA:assemble]'");
-					return;
-				}
-
-				line = line.Trim();
-
-				if (line.IsEmpty || line.StartsWith(';')) {
+			if (lineNum is 1) {
+				if (line.Equals("[FUTABA:assemble]", StringComparison.OrdinalIgnoreCase)) {
 					continue;
 				}
 
-				int equalsAt = line.IndexOf('=');
+				ManifestErrorNoLine("Manifest files must begin with '[FUTABA:assemble]'");
+				return;
+			}
 
-				if (equalsAt >= 0) {
-					ReadOnlySpan<char> cmdName = line[..equalsAt].Trim();
+			line = line.Trim();
 
-					if (cmdName.Length is 0) {
-						ManifestError("Missing command name.", lineNum);
+			if (line.IsEmpty || line.StartsWith(';')) {
+				continue;
+			}
+
+			int equalsAt = line.IndexOf('=');
+
+			if (equalsAt >= 0) {
+				ReadOnlySpan<char> cmdName = line[..equalsAt].Trim();
+
+				if (cmdName.Length is 0) {
+					ManifestError("Missing command name.", lineNum);
+					continue;
+				}
+
+				var cmdVal = (equalsAt + 1) == line.Length ? [] : line[(equalsAt+1)..].Trim();
+
+				char ftok = cmdName[0];
+
+				if (ftok is '#') { // Symbol assignment
+					string symName = new(cmdName[1..]);
+
+					if (symName.IsWhiteSpace()) {
+						ManifestError("Missing symbol name", lineNum);
 						continue;
 					}
 
-					var cmdVal = (equalsAt + 1) == line.Length ? [] : line[(equalsAt+1)..].Trim();
-
-					char ftok = cmdName[0];
-
-					if (ftok is '#') { // Symbol assignment
-						string symName = new(cmdName[1..]);
-
-						if (symName.IsWhiteSpace()) {
-							ManifestError("Missing symbol name", lineNum);
-							continue;
-						}
-
-						if (cmdVal.IsWhiteSpace()) {
-							continue;
-						}
-
-						if (_symbols.ContainsKey(symName)) {
-							ManifestWarning($"Duplicate declaration for symbol {symName}.", lineNum);
-						}
-
-						if (Helpers.TryParseValue(cmdVal, out decimal symval)) {
-							if (AssignedSymbol.TryCreate(symName, symval, out var assym, out var symerr)) {
-								_symbols.Add(symName, assym);
-							} else {
-								ManifestError(symerr, lineNum);
-							}
-						} else {
-							ManifestError($"Invalid symbol assignment: {cmdVal}", lineNum);
-						}
-
-					} else if (ftok is '!') { // Variable assignment
-						string varName = new(cmdName[1..]);
-
-						if (varName.IsWhiteSpace()) {
-							ManifestError("Missing symbol name", lineNum);
-							continue;
-						}
-
-						if (_variables.ContainsKey(varName)) {
-							ManifestWarning($"Duplicate declaration for variable !{varName}.", lineNum);
-						}
-
-						if (cmdVal.IsWhiteSpace()) {
-							continue;
-						}
-
-						if (cmdVal is ['"', .. var contents, '"']) {
-							if (Variable.TryCreate(varName, contents, out var addVar, out var varErr)) {
-								_variables.Add(varName, addVar);
-							} else {
-								ManifestError(varErr, lineNum);
-							}
-						} else if (Helpers.TryParseValue(cmdVal, out decimal varVal)) {
-							if (Variable.TryCreate(varName, varVal, out var addVar, out var varErr)) {
-								_variables.Add(varName, addVar);
-							} else {
-								ManifestError(varErr, lineNum);
-							}
-						} else {
-							ManifestError("Invalid variable assignment. Must use constant decimal, hex, or binary value, or string enclosed in quotes.", lineNum);
-						}
-
-						// Commands
-					} else {
-						if (cmdset is not Dictionary<string, ManifestOption>.AlternateLookup<ReadOnlySpan<char>> cmdset2) {
-							ManifestError("Not in any category.", lineNum);
-						} else {
-							if (cmdset2.TryGetValue(cmdName, out var cmdReal)) {
-								if (cmdVal.IsWhiteSpace()) {
-									ManifestWarning($"Ignoring empty key", lineNum);
-
-								} else {
-									ref var addItem = ref CollectionsMarshal.GetValueRefOrAddDefault(_manifestArguments, cmdReal.Name, out bool existed);
-
-									if (!existed) {
-										addItem = new(lineNum, new string(cmdVal));
-									} else {
-										ManifestWarning($"Ignoring duplicate key: {cmdReal.Name}", lineNum);
-									}
-								}
-							} else {
-								ManifestError("Unrecognized command name.", lineNum);
-							}
-						}
+					if (cmdVal.IsWhiteSpace()) {
+						continue;
 					}
-				} else {
-					if (line[0] is '#' or '!') {
-						ManifestError($"Missing assignment: '{line}'", lineNum);
-					} else if (line[^1] is ':') {
-						ReadOnlySpan<char> catName = line[..^1];
 
-						if (ManifestWordsSpan.TryGetValue(catName, out var catter)) {
-							cmdset = catter.GetAlternateLookup<ReadOnlySpan<char>>();
+					if (_symbols.ContainsKey(symName)) {
+						ManifestWarning($"Ignoring uplicate declaration for symbol {symName}.", lineNum);
+						continue;
+					}
+
+					if (Helpers.TryParseValue(cmdVal, out decimal symval)) {
+						if (AssignedSymbol.TryCreate(symName, symval, out var assym, out var symerr)) {
+							_symbols.Add(symName, assym);
 						} else {
-							ManifestError($"Unrecognized category name: '{catName}'", lineNum);
+							ManifestError(symerr, lineNum);
 						}
-
 					} else {
-						ManifestError($"Syntax error: '{line}'", lineNum);
+						ManifestError($"Invalid symbol assignment: {cmdVal}", lineNum);
+					}
+
+				} else if (ftok is '!') { // Variable assignment
+					string varName = new(cmdName[1..]);
+
+					if (varName.IsWhiteSpace()) {
+						ManifestError("Missing symbol name", lineNum);
+						continue;
+					}
+
+					if (_variables.ContainsKey(varName)) {
+						ManifestWarning($"Ignoring duplicate declaration for variable !{varName}.", lineNum);
+						continue;
+					}
+
+					if (cmdVal.IsWhiteSpace()) {
+						continue;
+					}
+
+					if (cmdVal is ['"', .. var contents, '"']) {
+						if (Variable.TryCreate(varName, contents, out var addVar, out var varErr)) {
+							_variables.Add(varName, addVar);
+						} else {
+							ManifestError(varErr, lineNum);
+						}
+					} else if (Helpers.TryParseValue(cmdVal, out decimal varVal)) {
+						if (Variable.TryCreate(varName, varVal, out var addVar, out var varErr)) {
+							_variables.Add(varName, addVar);
+						} else {
+							ManifestError(varErr, lineNum);
+						}
+					} else {
+						ManifestError("Invalid variable assignment. Must use constant decimal, hex, or binary value, or string enclosed in quotes.", lineNum);
+					}
+
+					// Commands
+				} else {
+					if (cmdset is not Dictionary<string, ManifestOption>.AlternateLookup<ReadOnlySpan<char>> cmdset2) {
+						ManifestError("Not in any category.", lineNum);
+					} else {
+						if (cmdset2.TryGetValue(cmdName, out var cmdReal)) {
+							if (cmdVal.IsWhiteSpace()) {
+								ManifestWarning($"Ignoring empty key", lineNum);
+
+							} else {
+								ref var addItem = ref CollectionsMarshal.GetValueRefOrAddDefault(_manifestArguments, cmdReal.Name, out bool existed);
+
+								if (!existed) {
+									addItem = new(lineNum, new string(cmdVal));
+								} else {
+									ManifestWarning($"Ignoring duplicate key: {cmdReal.Name}", lineNum);
+								}
+							}
+						} else {
+							ManifestError("Unrecognized command name.", lineNum);
+						}
 					}
 				}
-			}
-		} finally {
-			if (buffer is not null) {
-				ArrayPool<char>.Shared.Return(buffer);
+			} else {
+				if (line[0] is '#' or '!') {
+					ManifestError($"Missing assignment: '{line}'", lineNum);
+				} else if (line[^1] is ':') {
+					ReadOnlySpan<char> catName = line[..^1];
+
+					if (ManifestWordsSpan.TryGetValue(catName, out var catter)) {
+						cmdset = catter.GetAlternateLookup<ReadOnlySpan<char>>();
+					} else {
+						ManifestError($"Unrecognized category name: '{catName}'", lineNum);
+					}
+
+				} else {
+					ManifestError($"Syntax error: '{line}'", lineNum);
+				}
 			}
 		}
+
 	}
 
 	void AllocateBaseRom(int size) {
@@ -823,26 +850,58 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 		return binFile is not null;
 	}
 
-	void ProblemLoadingFile(Exception e, int line) {
-		ManifestError($"Problem loading file: '{e.Message}'", line);
+	void ProblemLoadingFile(string e, int line) {
+		ManifestError($"Problem loading file: '{e}'", line);
 	}
 
 	void ManifestError(string err, int lineNumber) {
-		Igarashi.Error($"Manifest error in {_fileName}:{lineNumber}: {err}");
+		Igarashi.Error($"Manifest error in {FileName}:{lineNumber}: {err}");
 		ManifestGood = false;
 	}
 
 	void ManifestErrorNoLine(string err) {
-		Igarashi.Error($"Manifest error in {_fileName}: {err}");
+		Igarashi.Error($"Manifest error in {FileName}: {err}");
 		ManifestGood = false;
 	}
 
 	void ManifestWarning(string err, int lineNumber) {
-		Igarashi.Warning($"Manifest warning in {_fileName}:{lineNumber}: {err}");
+		Igarashi.Warning($"Manifest warning in {FileName}:{lineNumber}: {err}");
 	}
 
 	void ManifestWarningNoLine(string err) {
-		Igarashi.Warning($"Manifest warning in {_fileName}: {err}");
+		Igarashi.Warning($"Manifest warning in {FileName}: {err}");
+	}
+
+	public bool WaitForChange() {
+		ObjectDisposedException.ThrowIf(_disposed, this);
+
+		Helpers.DrainKeyBuffer();
+
+		long lastChange = Stopwatch.GetTimestamp();
+
+		bool anyChange = false;
+
+		while (true) {
+			_manifestWait.Wait(50);
+
+			while (Console.KeyAvailable) {
+				if (Console.ReadKey(true).Key is ConsoleKey.Escape) {
+					return false;
+				}
+			}
+
+			long waited = Stopwatch.GetTimestamp();
+
+			if (_manifestWait.IsSet) {
+				anyChange = true;
+				_manifestWait.Reset();
+				lastChange = Stopwatch.GetTimestamp();
+			}
+
+			if (anyChange && Stopwatch.GetElapsedTime(lastChange, waited).TotalMilliseconds >= 175) {
+				return true;
+			}
+		}
 	}
 
 	static readonly Dictionary<string, MissingTokenSeverity> MissingTokenLookup = new(StringComparer.OrdinalIgnoreCase) {
@@ -876,58 +935,6 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 		{ "other", Coprocessor.Other },
 	};
 
-	private static readonly FileStreamOptions ManifestFileStreamOptions = new() {
-		Mode = FileMode.Open,
-		Access = FileAccess.Read,
-		Share = FileShare.Read
-	};
-
-	private record LoadedItem<T> : IDisposable {
-		public string Name { get; }
-		public DateTime Loaded { get; }
-		public T Item { get; private set; }
-		private bool _disposed = false;
-
-		public LoadedItem(string name, T item) {
-			name = Path.GetFullPath(name);
-			Name = name;
-			Loaded = File.GetLastWriteTimeUtc(name);
-			Item = item;
-		}
-
-		public bool Reload(FileInfo file) {
-			return file.FullName != Name || file.LastWriteTimeUtc != Loaded;
-		}
-
-		public bool Reload(string file) {
-			file = Path.GetFullPath(file);
-			return file != Name || File.GetLastWriteTimeUtc(file) != Loaded;
-		}
-
-		~LoadedItem() {
-			Dispose(false);
-		}
-
-		public void Dispose() {
-			Dispose(true);
-			GC.SuppressFinalize(this);
-		}
-
-		private void Dispose(bool disposing) {
-			if (_disposed) {
-				return;
-			}
-
-			_disposed = true;
-
-			if (disposing && Item is IDisposable d) {
-				d.Dispose();
-			}
-
-			Item = default!;
-		}
-	}
-
 	public void TryExportSymbols() {
 		if (Assembler is not null) {
 			if (TryGetArg("symbols", out var symbolsOutput)) {
@@ -944,15 +951,32 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 		}
 	}
 
-	public void Dispose() {
-		// No field disposal necessary, because the property setter handles that.
-		StdOut = null;
-		ErrOut = null;
-		Assembler = null;
-		OutputStream = null;
-		_filesChanged = null;
-		DiffRomFile = null;
-		BaseRomFile = null;
+	protected override void Subdispose(bool disposing) {
+		if (disposing) {
+			foreach(var v in _watchedFiles.Values) {
+				v?.Dispose();
+			}
+
+			foreach(var v in _loadedBinaries.Values) {
+				v?.Dispose();
+			}
+
+			_manifestWait.Dispose();
+
+			// No explicit disposal necessary, because the property setter handles that.
+			StdOut = null;
+			ErrOut = null;
+			Assembler = null;
+			OutputStream = null;
+			DiffRomFile = null;
+			BaseRomFile = null;
+		}
+
+		_baseRomData = null;
+		_manifestContents = string.Empty;
+
+		_watchedFiles.Clear();
+		_loadedBinaries.Clear();
 	}
 
 	static readonly Dictionary<string, Action<string, Assembler>> SymbolsOutputLookup = new(StringComparer.OrdinalIgnoreCase) {
@@ -973,8 +997,8 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 		if (Path.IsPathFullyQualified(path)) {
 			return path;
 
-		} else if (manifest?.Directory is DirectoryInfo dir) {
-			return Path.Join(dir.FullName, path);
+		} else if (DirectoryName is not null) {
+			return Path.GetFullPath(Path.Join(DirectoryName, path));
 
 		} else {
 			throw new InvalidOperationException("Unable to find current directory.");
@@ -982,7 +1006,7 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 	}
 
 	[return: NotNullIfNotNull(nameof(directoryName))]
-	private BinaryWatcher? GetWatcher(string? directoryName) {
+	private ManifestWatcher? GetWatcher(string? directoryName) {
 		if (directoryName is null) {
 			return null;
 		}
@@ -992,17 +1016,73 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 		if (watcher is null) {
 			watcher = new(directoryName);
 			watcher.SourceChange += SomethingChanged;
-		} else {
-			watcher.Enabled = true;
 		}
+		
+		watcher.Enabled = true;
 
 		return watcher;
 	}
 
-	private bool TryGetBinaryFile(string key, [NotNullWhen(true)] out WatchedBinary? file, out bool needsReload) {
+	internal bool TryGetOutStreamFromKey<T>(string key, T? current, [NotNullWhen(true)] out T? stream)
+			where T : ManifestFile, IManifestFileFactory<T> {
+		if (_manifestArguments.TryGetValue(key, out var info)) {
+			return TryGetOutStream(info.Value, info.Line, current, out stream);
+
+		} else {
+			stream = null;
+			return false;
+		}
+	}
+
+	internal bool TryGetOutStream<T>(string path, int line, T? current, [NotNullWhen(true)] out T? stream)
+			where T : ManifestFile, IManifestFileFactory<T> {
+
+		path = GetFileName(path);
+
+		FileRefreshResult result;
+
+		if (current is not null) {
+			if (path.SequenceEqual(current.FileName)) {
+				result = current.Refresh();
+
+				stream = current;
+
+				if (result is FileRefreshResult.Bad) {
+					ProblemLoadingFile(current.Error!, line);
+					return false;
+				}
+
+				WatchFile(stream);
+				return true;
+			}
+		}
+
+		stream = T.TryCreate(path, out result);
+
+		if (result is FileRefreshResult.Bad) {
+			ProblemLoadingFile(stream?.Error ?? "Couldn't get file.", line);
+			stream?.Dispose();
+
+			stream = null;
+			return false;
+		}
+
+		WatchFile(stream);
+		return true;
+	}
+
+	private void WatchFile(ManifestFile file) {
+		GetWatcher(file.DirectoryName)?.WatchFile(file);
+	}
+
+	private void WatchFile(string path) {
+		GetWatcher(Path.GetDirectoryName(path))?.WatchFile(path);
+	}
+
+	private bool TryGetBinaryFile(string key, [NotNullWhen(true)] out ManifestBinary? file, out FileRefreshResult result) {
 		if (!TryGetArg(key, out var argGet)) {
 			file = null;
-			needsReload = false;
+			result = FileRefreshResult.Bad;
 			return false;
 		}
 
@@ -1012,40 +1092,38 @@ internal sealed class ManifestContainer(FileInfo manifest) : IDisposable {
 			var fullPath = GetFileName(path);
 
 			if (fullPath is not null) {
-				ref WatchedBinary? fileRef = ref CollectionsMarshal.GetValueRefOrAddDefault(_loadedBinaries, fullPath!, out _);
+				ref ManifestBinary? fileRef = ref CollectionsMarshal.GetValueRefOrAddDefault(_loadedBinaries, fullPath!, out _);
 
 				if (fileRef is not null) {
-					needsReload = fileRef.Refresh();
+					result = fileRef.Refresh();
 
 				} else {
-					fileRef = WatchedBinary.TryCreate(fullPath);
-					needsReload = true;
+					fileRef = ManifestBinary.TryCreate(fullPath, out result);
 				}
 
 				if (fileRef.Error is not null) {
 					ManifestError($"Problem loading file: {fileRef.Error}", argGet.Line);
 
-					// we still want to watch this path for changes
-					GetWatcher(Path.GetDirectoryName(fullPath))?.WatchFile(path);
+					WatchFile(fullPath); // we still want to watch this path for changes
 
 					file = null;
 					return false;
 				}
 
-				GetWatcher(fileRef.DirectoryName)?.WatchFile(fileRef);
+				WatchFile(fileRef);
 
 				file = fileRef;
 				return true;
 
 			} else {
 				file = null;
-				needsReload = false;
+				result = FileRefreshResult.Bad;
 				return false;
 			}
-		} catch (Exception e) {
+		} catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
 			ManifestError($"Problem loading file: '{path}' - {e.Message}", argGet.Line);
 			file = null;
-			needsReload = false;
+			result = FileRefreshResult.Bad;
 			return false;
 		}
 	}

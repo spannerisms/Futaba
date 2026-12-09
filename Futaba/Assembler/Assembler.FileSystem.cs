@@ -2,10 +2,15 @@
 
 partial class Assembler {
 	/// <summary>
-	/// Occurs when a change is discovered in any source file.
+	/// Occurs when any change is discovered in any source file.
+	/// Multiple events may be fired per assembly.
 	/// </summary>
 	public event FileSystemEventHandler? SourceChange {
-		add => _filesChanged += value;
+		add {
+			_filesChanged -= value;
+			_filesChanged += value;
+		}
+
 		remove => _filesChanged -= value;
 	}
 
@@ -17,29 +22,31 @@ partial class Assembler {
 
 		ref var watcher = ref CollectionsMarshal.GetValueRefOrAddDefault(_watchedFiles, directoryName, out _);
 
-		if (watcher is null) {
-			watcher = new(directoryName);
-			watcher.SourceChange += RaiseSourceChangeEvent;
-		} else {
-			watcher.Enabled = true;
-		}
+		watcher ??= new(this, directoryName);
+		watcher.Enabled = true;
 
 		return watcher;
 	}
 
-	private void RaiseSourceChangeEvent(object sender, FileSystemEventArgs e) {
-		if (_disposed || _processedEvent) {
+	internal void RaiseSourceChangeEvent(object sender, FileSystemEventArgs e) {
+		if (_disposed) {
 			return;
 		}
 
-		_processedEvent = true;
 		_filesChanged?.Invoke(this, e);
 	}
 
+	/// <remarks>
+	/// <see cref="TryAssembly"/> <see langword="finally"/> handles all necessary file disposal
+	/// </remarks>
 	private bool TryGetWatchedFile<T>(Dictionary<string, T> dictionary, string path, [NotNullWhen(true)] out T? file)
 		where T : class, IWatchedFile, IWatchedFileFactory<T> {
 
 		if (TryGetFileName(path, out var fullPath)) {
+			//
+			// This adds the disposable instance to a tracking dictionary.
+			// It does not need to enter a watcher to be disposed of.
+			//
 			ref T? fileRef = ref CollectionsMarshal.GetValueRefOrAddDefault(dictionary, fullPath, out _);
 
 			if (fileRef is not null) {
@@ -100,4 +107,21 @@ partial class Assembler {
 		}
 	}
 
+	private void ClearWatchedFiles<T>(Dictionary<string, T> dictionary) where T : IWatchedFile {
+		_unusedFiles.Clear();
+
+		foreach (var (fileName, fileObj) in dictionary) {
+			if (fileObj.WasUsed) {
+				fileObj.WasUsed = false;
+
+			} else {
+				fileObj.Dispose();
+				_unusedFiles.Add(fileName);
+			}
+		}
+
+		foreach (string filename in _unusedFiles) {
+			dictionary.Remove(filename);
+		}
+	}
 }

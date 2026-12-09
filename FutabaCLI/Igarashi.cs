@@ -1,5 +1,4 @@
-﻿global using System.Buffers;
-global using System.Diagnostics.CodeAnalysis;
+﻿global using System.Diagnostics.CodeAnalysis;
 global using Futaba;
 global using Futaba.Snes;
 global using Futaba.Symbols;
@@ -185,44 +184,49 @@ internal static partial class Igarashi {
 	}
 
 	static int ChecksumFile(ParseResult res) {
+		if (res.GetValue(Arg_TargetRom) is not FileInfo { Exists: true } entry) {
+			Error("Unable to locate file.");
+			return Exit_Error;
+		}
+
+		byte[] dat;
+
 		try {
-			if (res.GetValue(Arg_TargetRom) is not FileInfo entry || !entry.Exists) {
-				Error("Unable to locate file.");
-				return Exit_Error;
-			}
+			dat = Helpers.GetFileAsArray(entry);
 
-			byte[] dat = Helpers.GetFileAsArray(entry);
-			int len = dat.Length;
-
-			if (len is 0) {
-				Console.WriteLine("File is empty.");
-				return Exit_Error;
-			}
-
-			if (!RomHeader.IsExpectedRomSize(len)) {
-				Warning($"This file is {len} bytes, which is weird. Are you sure it's a SNES ROM?");
-			}
-
-			ushort cksm = (ushort) RomHeader.CalculateChecksum(dat);
-
-			Console.WriteLine($"Internal checksum (complement): {cksm:X4} ({(ushort) ~cksm:X4})");
-
-			// TODO add something that tries to find the checksum in the file itself to verify it matches.
-
-			EmitHashInfo("CRC32", Helpers.GetCrc32(dat));
-			EmitHashInfo("MD5", System.Security.Cryptography.MD5.HashData(dat));
-			EmitHashInfo("SHA1", System.Security.Cryptography.SHA1.HashData(dat));
-
-			return Exit_Good;
-
-			static void EmitHashInfo(string name, byte[] vals) {
-				string valStr = Convert.ToHexString(vals);
-				Console.WriteLine($"{name}: {valStr}");
-			}
 		} catch (Exception e) {
 			Error(e.Message);
-			return e.HResult;
+			return Exit_Error;
 		}
+
+		int len = dat.Length;
+
+		if (len is 0) {
+			Console.WriteLine("File is empty.");
+			return Exit_Good;
+		}
+
+		if (!RomHeader.IsExpectedRomSize(len)) {
+			Warning($"This file is {len} bytes, which is weird. Are you sure it's a SNES ROM?");
+		}
+
+		ushort cksm = (ushort) RomHeader.CalculateChecksum(dat);
+
+		Console.WriteLine($"Internal checksum (complement): {cksm:X4} ({(ushort) ~cksm:X4})");
+
+		// TODO add something that tries to find the checksum in the file itself to verify it matches.
+
+		EmitHashInfo("CRC32", Helpers.GetCrc32(dat));
+		EmitHashInfo("MD5", System.Security.Cryptography.MD5.HashData(dat));
+		EmitHashInfo("SHA1", System.Security.Cryptography.SHA1.HashData(dat));
+
+		return Exit_Good;
+
+		static void EmitHashInfo(string name, byte[] vals) {
+			string valStr = Convert.ToHexString(vals);
+			Console.WriteLine($"{name}: {valStr}");
+		}
+
 	}
 
 	static int RegisterFutaba(ParseResult _) => RunRegistrar(static r => r.Register());
@@ -232,6 +236,7 @@ internal static partial class Igarashi {
 	static int RunRegistrar(Func<IAssociationRegistrar, int> action) {
 		try {
 			return action(GetRegistrar());
+
 		} catch (Exception e) {
 			Error(e.Message);
 			return Exit_Error;
@@ -325,7 +330,7 @@ internal static partial class Igarashi {
 			Notice(StartedAssembly);
 
 			long started = Stopwatch.GetTimestamp();
-			assembler.AssembleFile(outputFile);
+			assembler.AssembleToFile(outputFile);
 			long finished = Stopwatch.GetTimestamp();
 
 			Notice(FinishedAssembly);
@@ -335,75 +340,11 @@ internal static partial class Igarashi {
 				WriteTimer(started, finished);
 			}
 
-			return Exit_Good;
+			return assembler.HasErrors ? Exit_Error : Exit_Good;
 
 		} catch (Exception e) {
 			FatalError(e);
-			return e.HResult;
-		}
-	}
-
-	static void DrainKeyBuffer() {
-		while (Console.KeyAvailable) {
-			Console.ReadKey(true);
-		}
-	}
-
-	private class IncrementalManifestWaiter {
-		private readonly ManualResetEventSlim _manifestWait = new (false);
-
-		public bool PressedEscape { get; private set; }
-
-		public bool CodeChanged { get; private set; }
-
-		private bool Abort = false;
-
-		public void Wait() {
-			PressedEscape = false;
-			DrainKeyBuffer();
-
-			while (!_manifestWait.IsSet) {
-				while (Console.KeyAvailable) {
-					if (Console.ReadKey(true).Key is ConsoleKey.Escape) {
-						PressedEscape = true;
-						goto Exit;
-					}
-				}
-			}
-
-		Exit:
-			return;
-		}
-
-		public void Reset() {
-			PressedEscape = false;
-			CodeChanged = false;
-			Abort = false;
-			_manifestWait.Reset();
-
-			DrainKeyBuffer();
-		}
-
-		private void SomethingChanged(object source, FileSystemEventArgs e) {
-			if (Abort) {
-				return;
-			}
-			CodeChanged = true;
-			_manifestWait.Set();
-		}
-
-		private void EscapePressed(object source, FileSystemEventArgs e) {
-			PressedEscape = true;
-			Abort = true;
-			_manifestWait.Set();
-		}
-
-		public void Subscribe(ManifestContainer manifest) {
-			manifest.SourceChange += SomethingChanged;
-		}
-
-		public void Unsubscribe(ManifestContainer manifest) {
-			manifest.SourceChange -= SomethingChanged;
+			return Exit_Error;
 		}
 	}
 
@@ -411,8 +352,6 @@ internal static partial class Igarashi {
 	private const string FinishedAssembly = "Assembly complete!";
 	private const string StarSep = "****************************************************************************************************";
 	private const string LineSep = "----------------------------------------------------------------------------------------------------";
-
-	private static readonly IncrementalManifestWaiter _manifestWaiter = new();
 
 	static int Assemble(ParseResult args) {
 		if (args.GetValue(Arg_ManifestFile) is not FileInfo manifestFile) {
@@ -424,49 +363,39 @@ internal static partial class Igarashi {
 		bool showTimer = args.GetValue(Option_Timer);
 		bool pauseAfter = args.GetValue(Option_PauseAfter);
 
-		int retcode = 0;
-
-		string fileName = manifestFile.FullName;
-
 		if (manifestFile.DirectoryName is string dir) {
 			Directory.SetCurrentDirectory(dir);
 		}
 
-		using ManifestContainer manifest = new(manifestFile);
+		using ManifestContainer manifest = ManifestContainer.TryCreate(manifestFile);
+
+		byte[] output = [];
+
+		int returnCode = Exit_Good;
 
 		do {
-			_manifestWaiter.Reset();
+			returnCode = AssembleOne(manifest, ref output);
 
-			retcode = AssembleOne(manifest);
-
-			DrainKeyBuffer();
+			Helpers.DrainKeyBuffer();
 
 			if (manifest.Incremental) {
-				_manifestWaiter.Subscribe(manifest);
 				Console.WriteLine();
 
 				NoLineNotice("Assembling in incremental mode. Press ESCAPE to stop.");
 
-				_manifestWaiter.Wait();
+				redoAssembly = manifest.WaitForChange();
 
-				Console.WriteLine();
+				if (redoAssembly) {
+					Console.WriteLine();
 
-				if (_manifestWaiter.PressedEscape) {
-					break;
-				}
-
-				Thread.Sleep(200); // give files a moment to calm down
-
-				redoAssembly = true;
-
-				if (clearConsole) {
-					Console.Clear();
-				} else {
-					Notice("Changes detected.");
+					if (clearConsole) {
+						Console.Clear();
+					} else {
+						Notice("Changes detected.");
+					}
 				}
 
 			} else if (redoAssembly) {
-				_manifestWaiter.Unsubscribe(manifest);
 				Console.WriteLine();
 
 				NoLineNotice("Press ENTER to rerun assembly. Press ESCAPE to stop.");
@@ -496,12 +425,16 @@ internal static partial class Igarashi {
 			} else if (pauseAfter) {
 				Console.ReadKey(true);
 			}
+
 		} while (redoAssembly);
 
-		return retcode;
+		return returnCode;
 
-		int AssembleOne(ManifestContainer manifest) {
+		///////////////////////////////////////////////////////////////////////////////
+
+		int AssembleOne(ManifestContainer manifest, ref byte[] rom) {
 			Assembler? assembler = null;
+
 			try {
 				manifest.ParseManifest();
 				manifest.Configure();
@@ -516,7 +449,7 @@ internal static partial class Igarashi {
 				Notice(StartedAssembly);
 
 				long started = Stopwatch.GetTimestamp();
-				byte[] rom = assembler.Assemble();
+				assembler.Assemble(ref rom);
 				long finished = Stopwatch.GetTimestamp();
 
 				Notice(FinishedAssembly);
@@ -527,7 +460,7 @@ internal static partial class Igarashi {
 
 				// Write the ROM
 				if (!manifest.TryGetOutputStream(out var romstream)) {
-					BadNotice("Problem loading output stream.");
+					BadNotice("Problem creating output stream.");
 					return Exit_Error;
 				}
 
@@ -553,14 +486,14 @@ internal static partial class Igarashi {
 
 				if (manifest.TryGetDiffFile(out var diffRom)) {
 					AddOutputHeader();
-					CreateDifferenceFile(rom, diffRom, fileName, assembler.OffsetToAddress);
+					CreateDifferenceFile(rom, diffRom, manifest.FileName, assembler.OffsetToAddress);
 				}
 
 				manifest.TryExportSymbols();
 
 				PostErrors(assembler);
 
-				return manifest.ManifestGood ? Exit_Good : Exit_Error;
+				return assembler.HasErrors ? Exit_Error : Exit_Good;
 
 				//////////////////////////////////////////////////////////////////
 
@@ -576,11 +509,14 @@ internal static partial class Igarashi {
 
 			} catch (Exception e) {
 				Console.WriteLine(e.GetType());
+
 				if (assembler?.ErrorLine is string el) {
 					Console.Error.WriteLine($"Suspected line: {el}");
 				}
+
 				FatalError(e);
-				return e.HResult;
+
+				return Exit_Error;
 			}
 		}
 	}
@@ -646,7 +582,7 @@ internal static partial class Igarashi {
 					long totalOffset = diffWriter.BaseStream.Position;
 					const string TotalBytesDifferencePlaceHolder = "          ";
 					diffWriter.WriteLine(TotalBytesDifferencePlaceHolder);
-					diffWriter.WriteLine("");
+					diffWriter.WriteLine();
 					diffWriter.WriteLine("==================================");
 					diffWriter.WriteLine("offset (snesbus) | <build>");
 					diffWriter.WriteLine("                 | <expected>");
@@ -729,11 +665,12 @@ internal static partial class Igarashi {
 			Console.WriteLine($"Differences found between output and nominal. Diff log created at '{diffFileName}'");
 		} else {
 			Console.WriteLine("No differences found between output and nominal.");
+			diffText.Delete();
 		}
 	}
 
 	static void FatalError(Exception e) {
-		DrainKeyBuffer();
+		Helpers.DrainKeyBuffer();
 
 		Error(e.Message);
 

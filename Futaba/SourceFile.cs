@@ -7,21 +7,17 @@ namespace Futaba;
 /// </summary>
 internal unsafe sealed class SourceFile : SourceObject, IWatchedFile, IWatchedFileFactory<SourceFile> {
 	public SafeFileHandle? Handle { get; private set; }
-
 	public string FileName { get; }
 	internal string ShortName { get; init; }
 	public override string ObjectName => ShortName;
 	public override string? DirectoryName { get; }
-
-	public DateTime LastLoaded { get; private set; } = default;
-
 	public string? Error { get; private set; } = null;
-
 	public int Length { get; private set; } = 0;
-	public WatcherChangeTypes Change { get; set; }
-
+	public WatcherChangeTypes Change { get; set; } = WatcherChangeTypes.Created;
 	public bool WasUsed { get; set; } = false;
+	public bool NeedsReloading { get; set; }
 	internal override SourceObjectType SourceType => SourceObjectType.SourceFile;
+	bool IWatchedFile.Disposed => _disposed;
 
 	/// <summary>
 	/// Creates a new source file container.
@@ -54,29 +50,24 @@ internal unsafe sealed class SourceFile : SourceObject, IWatchedFile, IWatchedFi
 	public void Refresh() {
 		if (!IWatchedFile.RevalidateHandle(this, out var newHandle, out var error)) {
 			Error = error;
+			newHandle?.Dispose();
+			Handle?.Dispose();
+			Handle = null;
 
 		} else {
-			bool reload;
-
 			if (!ReferenceEquals(newHandle, Handle)) {
-				reload = true;
 				Handle?.Dispose();
 				Handle = newHandle;
-
-			} else {
-				reload = LastLoaded != File.GetLastWriteTimeUtc(newHandle);
+				NeedsReloading = true;
 			}
 
 			Change = default;
 
-			if (reload) {
-				LastLoaded = File.GetLastWriteTimeUtc(newHandle);
-
+			if (NeedsReloading) {
 				try {
-					//Console.WriteLine($"Loading {FullName}");
-
-					var fstream = new FileStream(newHandle, FileAccess.Read);
-					var ftext = new StreamReader(fstream);
+					SafeFileHandle wrapper = new(newHandle.DangerousGetHandle(), false);
+					using FileStream fstream = new(wrapper, FileAccess.Read);
+					using StreamReader ftext = new(fstream);
 
 					fstream.Position = 0;
 
@@ -84,38 +75,38 @@ internal unsafe sealed class SourceFile : SourceObject, IWatchedFile, IWatchedFi
 
 					int bufferLen = length + (BufferPadding * 2);
 
-					if (AllocBlock == default) {
-						AllocBlock = NativeMemory.AllocNice<char>(bufferLen);
+					if (_allocBlock == default) {
+						_allocBlock = NativeMemory.AllocNice<char>(bufferLen);
 
 					} else {
-						AllocBlock = NativeMemory.ReAllocNice(AllocBlock, bufferLen);
+						_allocBlock = NativeMemory.ReAllocNice(_allocBlock, bufferLen);
 					}
 
-					SourceStart = AllocBlock + BufferPadding;
+					SourceStart = _allocBlock + BufferPadding;
 
-					SourceEnd = SourceStart + ftext.Read(new Span<char>(SourceStart, length));
+					Length = ftext.ReadBlock(new(SourceStart, length));
+					SourceEnd = SourceStart + Length;
 
 					ApplyPadding();
-					Length = (int) (SourceEnd - SourceStart);
 					Error = null;
-
+					NeedsReloading = false;
 					return;
 
-				} catch (Exception e) {
+				} catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
 					Error = e.Message;
 				}
 			} else {
 				Error = null;
-				//Console.WriteLine($"{FullName} is unchanged.");
 				return;
 			}
 		}
 
-		NativeMemory.AlignedFree(AllocBlock);
+		NativeMemory.AlignedFree(_allocBlock);
 
-		AllocBlock = default;
+		_allocBlock = default;
 		SourceStart = default;
 		SourceEnd = default;
+		NeedsReloading = true;
 
 		Length = 0;
 	}

@@ -14,15 +14,13 @@ internal interface IWatchedFile : IDisposable {
 
 	public string? DirectoryName { get; }
 
-	public bool WasUsed { get; set; }
-
 	public SafeFileHandle? Handle { get; }
-
-	public DateTime LastLoaded { get; }
-
 	public string? Error { get; }
 
 	public WatcherChangeTypes Change { get; set; }
+	public bool NeedsReloading { get; set; }
+	public bool WasUsed { get; set; }
+	public bool Disposed { get; }
 
 	public abstract void Refresh();
 
@@ -32,12 +30,16 @@ internal interface IWatchedFile : IDisposable {
 				FileMode.Open,
 				FileAccess.Read,
 				FileShare.ReadWrite | FileShare.Delete | FileShare.Inheritable,
-				FileOptions.SequentialScan | FileOptions.Asynchronous
+				FileOptions.SequentialScan
 			);
 			error = null;
 			return ret;
 
-		} catch (Exception e) {
+		} catch (FileNotFoundException) {
+			error = $"File {Path.GetFileName(path)} does not exist.";
+			return null;
+
+		} catch (Exception e) when (e is IOException or NotSupportedException or ArgumentException or UnauthorizedAccessException) {
 			error = e.Message;
 			return null;
 		}
@@ -51,22 +53,18 @@ internal interface IWatchedFile : IDisposable {
 			change.HasFlag(WatcherChangeTypes.Created)) {
 			string path = file.FileName;
 
-			if (File.Exists(path)) {
-				handle = TryOpenHandle(path, out error);
-				return handle is not null;
-
-			} else {
-				error = $"File {Path.GetFileName(path)} does not exist.";
-				handle = null;
-				return false;
-			}
+			handle = TryOpenHandle(path, out error);
+			file.NeedsReloading = true;
+			return handle is not null;
 
 		} else if (file.Handle is not null) {
+			file.NeedsReloading = change != default;
 			handle = file.Handle;
 			error = null;
 			return true;
 		}
 
+		file.NeedsReloading = true;
 		handle = null;
 		error = "Invalid file handle.";
 		return false;

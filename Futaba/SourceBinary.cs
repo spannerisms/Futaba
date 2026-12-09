@@ -8,12 +8,13 @@ internal unsafe sealed class SourceBinary : IWatchedFile, IWatchedFileFactory<So
 	public string FileName { get; }
 	public string? DirectoryName { get; }
 	public SafeFileHandle? Handle { get; private set; }
-	public DateTime LastLoaded { get; private set; } = default;
+	public WatcherChangeTypes Change { get; set; } = WatcherChangeTypes.Created;
 	public int Length { get; private set; }
-	public WatcherChangeTypes Change { get; set; }
 	public bool WasUsed { get; set; } = false;
+	public bool NeedsReloading { get; set; }
 	private bool _disposed = false;
 	private bool _allocated = false;
+	bool IWatchedFile.Disposed => _disposed;
 
 	private SourceBinary(string path, SafeFileHandle? handle) {
 		Handle = handle;
@@ -38,28 +39,23 @@ internal unsafe sealed class SourceBinary : IWatchedFile, IWatchedFileFactory<So
 	public void Refresh() {
 		if (!IWatchedFile.RevalidateHandle(this, out var newHandle, out var error)) {
 			Error = error;
+			newHandle?.Dispose();
+			Handle?.Dispose();
+			Handle = null;
 
 		} else {
-			bool reload;
-
 			if (!ReferenceEquals(newHandle, Handle)) {
-				reload = true;
+				NeedsReloading = true;
 				Handle?.Dispose();
 				Handle = newHandle;
-
-			} else {
-				reload = LastLoaded != File.GetLastWriteTimeUtc(newHandle);
 			}
 
 			Change = default;
 
-			if (reload) {
-				LastLoaded = File.GetLastWriteTimeUtc(newHandle);
-
+			if (NeedsReloading) {
 				try {
-					//Console.WriteLine($"Loading {FullName}");
-
-					var fstream = new FileStream(newHandle, FileAccess.Read);
+					SafeFileHandle wrapper = new(newHandle.DangerousGetHandle(), false);
+					using FileStream fstream = new(wrapper, FileAccess.Read);
 					int length = (int) fstream.Length;
 
 					fstream.Position = 0;
@@ -76,15 +72,14 @@ internal unsafe sealed class SourceBinary : IWatchedFile, IWatchedFileFactory<So
 					_allocated = true;
 
 					fstream.ReadExactly(new Span<byte>(_allocBlock, length));
-
+					NeedsReloading = false;
 					return;
 
-				} catch (Exception e) {
+				} catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
 					Error = e.Message;
 				}
 			} else {
 				Error = null;
-				//Console.WriteLine($"{FullName} is unchanged.");
 				return;
 			}
 		}
@@ -93,6 +88,7 @@ internal unsafe sealed class SourceBinary : IWatchedFile, IWatchedFileFactory<So
 
 		_allocBlock = default;
 		_allocated = false;
+		NeedsReloading = true;
 
 		Length = 0;
 	}
@@ -136,12 +132,14 @@ internal unsafe sealed class SourceBinary : IWatchedFile, IWatchedFileFactory<So
 		_disposed = true;
 		_allocated = false;
 
+		if (_allocBlock != default) {
+			NativeMemory.AlignedFree(_allocBlock);
+		}
+
 		if (disposing) {
 			Handle?.Dispose();
 		}
 
 		Handle = null;
-
-		NativeMemory.AlignedFree(_allocBlock);
 	}
 }

@@ -43,7 +43,7 @@ unsafe partial class Assembler {
 	/// <summary>
 	/// Current write ordinal.
 	/// </summary>
-	private uint _time = 0;
+	private uint _time;
 	private const int TimeSize = sizeof(uint);
 
 	/// <summary>
@@ -65,18 +65,16 @@ unsafe partial class Assembler {
 	private bool _shutUpAboutAddresses = false;
 	private bool _shutUpAboutSegments = false;
 
-
 	// FF_0* adds coverage for anything completely out of bounds
 	private const int BankGuardMask_Off = unchecked((int) 0xFF_00_0000);
 	private const int BankGuardMask_Half = unchecked((int) 0xFF_FF_8000);
 	private const int BankGuardMask_Full = unchecked((int) 0xFF_FF_0000);
 	private int _bankGuardMask = BankGuardMask_Half;
 
-
 	private List<Dock> _segments = [];
 	private Dock? _currentSegment = null;
 
-	private Stack<int> _pcStack = new(64);
+	private Stack<(int PC, int Offset)> _pcStack = new(64);
 	private Stack<int?> _provStack = new(64);
 
 	private void AdjustPC(int newpc) {
@@ -86,14 +84,22 @@ unsafe partial class Assembler {
 		_shutUpAboutSegments = false;
 	}
 
+	private protected void RelocateOffset(int offset) {
+		_offset = offset;
+		_pcPtr = _romPtr + offset;
+
+		_shutUpAboutAddresses = false;
+		_shutUpAboutSegments = false;
+	}
+
 	private void PushPC() {
-		_pcStack.Push(_pc);
+		_pcStack.Push((_pc, _offset));
 	}
 
 	private void PullPC() {
-		if (_pcStack.TryPop(out int newpc)) {
-			AdjustPC(newpc);
-			_offset = AddressToOffset(_pc);
+		if (_pcStack.TryPop(out var newpc)) {
+			AdjustPC(newpc.PC);
+			_offset = newpc.Offset;
 			_pcPtr = _romPtr + _offset;
 			_currentSegment = null; // TODO include a segment stack used here?
 		} else {
@@ -236,7 +242,7 @@ unsafe partial class Assembler {
 		}
 	}
 
-	private void FullfillBlockFillRequest(int offset, int blocksize, int wordsize, int val, uint time) {
+	private void FulfillBlockFillRequest(int offset, int blocksize, int wordsize, int val, uint time) {
 		if (blocksize < 1) {
 			return;
 		}
@@ -304,7 +310,7 @@ unsafe partial class Assembler {
 	}
 
 	private void WriteData(int offset, IExpressionReturn val, int size) {
-		if (TestOffsetBounds(offset + size)) {
+		if (TestNewOffset(offset + size)) {
 			if (val.NeedsRequest) {
 				CreateSimpleRequest(val, offset, size);
 
@@ -335,7 +341,7 @@ unsafe partial class Assembler {
 	}
 
 	private void WriteData(int offset, int value, int size) {
-		if (TestOffsetBounds(offset + size)) {
+		if (TestNewOffset(offset + size)) {
 			byte* wrTemp = _romPtr + offset;
 
 			switch (size) {
@@ -797,7 +803,7 @@ unsafe partial class Assembler {
 	#endregion
 
 	internal bool TryAdvanceProgramCounter(int step) {
-		if (!TestOffsetBounds(_offset + step)) {
+		if (!TestNewOffset(_offset + step)) {
 			if (!_shutUpAboutAddresses) {
 				Error("The program counter has escaped the valid ROM region.");
 				_shutUpAboutAddresses = true;
@@ -835,27 +841,29 @@ unsafe partial class Assembler {
 
 		} else {
 			addr = oper.ValueInt32;
-			offset = AddressToOffset(addr);
+			offset = GetOffsetFromAddress(addr);
 			_currentSegment = null;
 		}
 
-		if (TestOffsetBounds(offset)) {
-			if (AddressIsRom(addr)) {
+		if (AddressIsRom(addr)) {
+			if (TestNewOffset(offset)) {
 				AdjustPC(addr);
 				_offset = offset;
 				_pcPtr = _romPtr + offset;
 
 				TestProtectedSegments(offset);
-			} else {
-				Error("Not a ROM address.");
 			}
+		} else {
+			Error(MsgInfo.NotRomAddress);
 		}
 	}
 
 	private void AdvanceProgramCounter(int step) {
-		_pcPtr += step;
 		_site += step;
+
+		// this is fine in 99% of cases
 		_offset += step;
+		_pcPtr += step;
 
 		StepPC(step);
 
@@ -869,7 +877,7 @@ unsafe partial class Assembler {
 		Dock? curSeg = _currentSegment;
 
 		if (curSeg is not null) {
-			curSeg.Advance(step, OffsetToAddress);
+			curSeg.Advance(step, GetAddressFromOffset);
 
 			if (!_shutUpAboutSegments && curSeg.State is DockState.Overflowed) {
 				Error($"Assembly of segment \"{curSeg}\" has escaped its protected region.");
@@ -957,6 +965,16 @@ unsafe partial class Assembler {
 		_allocatedLength = size;
 
 		_pcPtr = _romPtr + _offset;
+	}
+
+
+	private void FinalizeAssembly() {
+		try {
+			DeallocRomBuffer();
+
+		} finally {
+			_busy = false;
+		}
 	}
 
 	/// <summary>

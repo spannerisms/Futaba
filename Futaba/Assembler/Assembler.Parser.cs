@@ -6,7 +6,8 @@ unsafe partial class Assembler {
 	/// <summary>
 	/// Returns whether or not this instance is busy with assembly.
 	/// </summary>
-	public bool Busy { get; private set; } = false;
+	public bool Busy => _busy;
+	private bool _busy = false;
 
 	private SourceLink? _previousState = null;
 	private SourceObject _currentSourceObject = SourceFile.Empty;
@@ -19,32 +20,24 @@ unsafe partial class Assembler {
 	private int _sourceLine = 0;
 	private ContextMode _context = ContextMode.Code;
 
-	private enum ContextMode {
-		Code,
-		Allocation
-	}
-
 	private void TryAssembly() {
 		try {
-			Busy = true;
+			// refresh file watchers
 
-			// clear file watchers
-			_processedEvent = true;
-
+			// TODO consider tracking how many consecutive runs a watcher is unused for then disposing of it
+			// TODO instead of clearing, have it specifically remove/tag unused files (maybe move to later for that)
+#warning kinda need this to avoid race conditions where the file changes during this precise period, but not yet
 			foreach (FileWatcher watcher in _watchedFiles.Values) {
-				if (watcher.IsEmpty) {
-					watcher.Enabled = false;
-				} else {
-					watcher.Clear();
-				}
+				watcher.Revalidate();
 			}
-
-			_processedEvent = false;
 
 			MessageOut.Reset();
 			ErrorOut.Reset();
 
+			//
 			// reset the assembler's state
+			//
+
 			ErrorCount = 0;
 			WarningCount = 0;
 			ErrorLine = null;
@@ -58,6 +51,11 @@ unsafe partial class Assembler {
 
 			_random.Reseed(_randomSeed);
 
+			_offset = 0;
+			_site = 0;
+			_pc = OffsetToAddress(0);
+
+			// this takes care of _time and pointers
 			ResetRomBuffer();
 
 			// Initial pass of header sets properties that the user can overwrite
@@ -66,13 +64,16 @@ unsafe partial class Assembler {
 			}
 
 			_architecture = SnesArchitecture.WDC65816;
-			_bankGuardMask = BankGuardMask_Half;
-
 			_bpControl = BreakpointsControl.Off;
+
+			_bankGuardMask = BankGuardMask_Half;
 			_inProvenance = false;
 			_nextAllocBlockStart = -1;
 
-			// reset symbols
+			//
+			// reset symbols and variables
+			//
+
 			_symbols.Clear();
 			_symbols.CopyEntries(_initialSymbols);
 
@@ -98,10 +99,17 @@ unsafe partial class Assembler {
 
 			RequiredInitAndCleanUp();
 
+			//
 			// reset source state
+			//
+
 			_context = ContextMode.Code;
 			TransferSourceControl(entry);
 			_previousState = null; // This must occur after TransferSourceControl!
+
+			//
+			// assembly
+			//
 
 			StartAssembly();
 
@@ -129,23 +137,19 @@ unsafe partial class Assembler {
 
 			_currentSourceObject = SourceFile.Empty;
 
-			foreach (var (fileName, fileObj) in _loadedFiles) {
-				if (fileObj?.WasUsed ?? false) {
-					fileObj.WasUsed = false;
-				} else {
-					fileObj?.Dispose();
-					_loadedFiles.Remove(fileName);
-				}
-			}
+			//
+			// Tag all files as not being used
+			// Dispose of and remove entries that didn't get reused.
+			//
 
-			foreach (var (fileName, fileObj) in _loadedBinaries) {
-				if (fileObj.WasUsed) {
-					fileObj.WasUsed = false;
-				} else {
-					fileObj.Dispose();
-					_loadedBinaries.Remove(fileName);
-				}
-			}
+			ClearWatchedFiles(_loadedFiles);
+			ClearWatchedFiles(_loadedBinaries);
+
+			_unusedFiles.Clear();
+
+			//
+			// misc.
+			//
 
 			foreach (var srcObj in _loadedSourceObjects) {
 				srcObj?.Dispose();
@@ -165,8 +169,6 @@ unsafe partial class Assembler {
 
 			_pcStack.Clear();
 			_provStack.Clear();
-
-			Busy = false;
 		}
 	}
 
@@ -404,7 +406,6 @@ unsafe partial class Assembler {
 					if (DemandSpaceWithError() && TryReadRestAsExpression(ORG, SymbolContext.RomAddress, out IExpressionReturn orgpc)) {
 						TryMovePC(orgpc);
 					}
-
 					return;
 
 				case SITE:
@@ -421,46 +422,33 @@ unsafe partial class Assembler {
 							}
 						}
 					}
-
 					return;
 
-				// TODO should this use different contexts...?
 				case SAFEORG:
-					if (DemandSpaceWithError() && DemandRestOfCommand(out OperandString safeOrgArg)) {
-						IExpressionReturn safewarn = ParseOperand(safeOrgArg, SymbolContext.Provenance);
-						IExpressionReturn safeorg = ParseOperand(safeOrgArg, SymbolContext.RomAddress);
-
-						if (safeorg.Resolved && safewarn.Resolved) {
-							WarnCounter(safewarn.ValueInt32, _pc);
-							TryMovePC(safeorg);
-						} else {
-							Error_BadResolve(safeorg, $"argument to {SAFEORG} must be immediately resolvable");
-						}
+					if (DemandSpaceWithError() && TryReadRestAsExpression(SAFEORG, SymbolContext.RomAddress, out IExpressionReturn safeorg)) {
+						WarnCounter(safeorg.ValueInt32, _pc);
+						TryMovePC(safeorg);
 					}
-
 					return;
 
 				case WARNPC:
 				case GUARDPC:
-					if (DemandSpaceWithError() && TryReadRestAsExpression(WARNPC, SymbolContext.Provenance, out IExpressionReturn warnpc)) {
+					if (DemandSpaceWithError() && TryReadRestAsExpression(GUARDPC, SymbolContext.RomAddress, out IExpressionReturn warnpc)) {
 						WarnCounter(warnpc.ValueInt32, _pc);
 					}
-
 					return;
 
 				case WARNSITE:
 				case GUARDSITE:
-					if (DemandSpaceWithError() && TryReadRestAsExpression(WARNPC, SymbolContext.Provenance, out IExpressionReturn warnsite)) {
+					if (DemandSpaceWithError() && TryReadRestAsExpression(GUARDSITE, SymbolContext.Provenance, out IExpressionReturn warnsite)) {
 						WarnCounter(warnsite.ValueInt32, Provenance);
 					}
-
 					return;
 
 				case SKIP:
-					if (DemandSpaceWithError() && TryReadRestAsExpression(SKIP, SymbolContext.Provenance, out IExpressionReturn skipSize)) {
+					if (DemandSpaceWithError() && TryReadRestAsExpression(SKIP, SymbolContext.Default, out IExpressionReturn skipSize)) {
 						Skip(skipSize.ValueInt32);
 					}
-
 					return;
 
 				case SKIPTO:
@@ -589,7 +577,6 @@ unsafe partial class Assembler {
 					if (HandleMoreDirectives(directiveLower)) {
 						return; // exit if directive was handled
 					}
-
 					break; // otherwise fall through to the error
 			}
 		}
@@ -619,7 +606,7 @@ unsafe partial class Assembler {
 			case WARN:
 				if (TryGetPrintContents(out contents)) {
 					if (_errorsToConsole) {
-						Console.ForegroundColor = ConsoleColor.DarkYellow;
+						Console.ForegroundColor = WarningColor;
 					}
 
 					ErrorOut.Write(CurrentSourceLine);
@@ -639,7 +626,7 @@ unsafe partial class Assembler {
 			case ERROR:
 				if (TryGetPrintContents(out contents)) {
 					if (_errorsToConsole) {
-						Console.ForegroundColor = ConsoleColor.Red;
+						Console.ForegroundColor = ErrorColor;
 					}
 
 					ErrorOut.Write(CurrentSourceLine);
@@ -672,11 +659,11 @@ unsafe partial class Assembler {
 				Directive_ENDREPEAT();
 				return true;
 
-			case IF:
+			case IFDIRECTIVE:
 				Directive_IF();
 				return true;
 
-			case ELSE:
+			case ELSEDIRECTIVE:
 				Directive_ELSE();
 				return true;
 
@@ -702,7 +689,7 @@ unsafe partial class Assembler {
 
 	/// <summary>
 	/// Things that should be done both before and after assembly
-	/// to clean up allocations and maintain a consistent public state.
+	/// to clean up allocations and maintain a consistent state.
 	/// </summary>
 	private protected virtual void RequiredInitAndCleanUp() {
 		_currentEncoder = SnesEncoder.ASCII;
@@ -718,14 +705,18 @@ unsafe partial class Assembler {
 	}
 
 	private void TransferSourceControl(SourceObject source) {
-		if (source.SourceType > SourceObjectType.TrackedType) {
+		if (source.SourceType > SourceObjectType.UnwatchedTypes) {
 			_loadedSourceObjects.Add(source);
 		}
 
 		if ((_previousState?.Depth ?? 0) >= MaxChain) {
 			string errorText = $"The maximum number ({MaxChain}) of nested or chained assembly objects has been hit.";
-			Error(errorText);
-			throw new InvalidOperationException(errorText);
+
+			// need to call this specific method,
+			// because we don't want to increment errors only to have it throw a max errors exception
+			ErrorOutWrite(ErrorText, errorText, null, CurrentSourceLine, ErrorColor);
+
+			throw new AssemblyAbortedException(errorText, AbortReason.RecursionLimit);
 		}
 
 		_previousState = new(_currentSourceObject, _reading, _sourceLine, _scopeChain, _previousState);
@@ -762,6 +753,11 @@ unsafe partial class Assembler {
 		} else {
 			return false;
 		}
+	}
+
+	private enum ContextMode {
+		Code,
+		Allocation
 	}
 
 	private abstract class ScopeLink(ScopeLink? parent) {

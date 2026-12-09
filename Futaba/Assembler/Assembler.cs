@@ -8,6 +8,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 	public static Version Version => FutabaApp.Version;
 
 	#region Private fields
+
 	private SnesArchitecture _architecture = SnesArchitecture.WDC65816;
 
 	private SnesEncoder _currentEncoder = SnesEncoder.ASCII;
@@ -15,6 +16,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 
 	private Dictionary<string, SourceFile> _loadedFiles = new(32);
 	private Dictionary<string, SourceBinary> _loadedBinaries = new(32);
+	private List<string> _unusedFiles = new(32);
 	private List<SourceObject> _loadedSourceObjects = new(32);
 
 	private int _nextAllocBlockStart = -1;
@@ -22,16 +24,15 @@ public unsafe abstract partial class Assembler : IDisposable {
 
 	private BreakpointsControl _bpControl = BreakpointsControl.Off;
 	private BreakpointInserts _defaultBpInsert = BreakpointInserts.Nothing;
-	private BreakpointTriggers _defaultBpTriggers = BreakpointTriggers.RWX;
+	private BreakpointTriggers _defaultBpTriggers = BreakpointTriggers.Read | BreakpointTriggers.Write | BreakpointTriggers.Execute;
 
 	private FileSystemEventHandler? _filesChanged;
-	private bool _processedEvent = true; // Prevents more than one event from firing.
 	private bool _disposed = false;
 	private Dictionary<string, FileWatcher> _watchedFiles = [];
 
 	private byte[]? _baseRom = null;
 
-	private UInt128 _randomSeed = new(0x426562656C6F7665, 0x573636865657365);
+	private UInt128 _randomSeed = new(0x426562656C6F7665, 0x7363686565736521);
 	internal readonly XoRandom _random = new(0);
 
 	// need to use private fields for these
@@ -228,8 +229,6 @@ public unsafe abstract partial class Assembler : IDisposable {
 		_timePtr = default;
 		_pcPtr = default;
 
-		_offset = 0;
-
 		InitialRomSize = MinRomSize;
 	}
 
@@ -245,19 +244,46 @@ public unsafe abstract partial class Assembler : IDisposable {
 	/// </remarks>
 	/// <returns>A new <see langword="byte"/> array containing the assembled machine code.</returns>
 	/// <inheritdoc cref="ThrowIfAssembling()" path="/exception"/>
+	/// <exception cref="AssemblyAbortedException">If the assembler needs to fail fast.</exception>
 	public byte[] Assemble() {
-		ThrowIfAssembling();
+		ClaimAssembly();
 
 		try {
 			TryAssembly();
 
 			return [.. new ReadOnlySpan<byte>(_romPtr, CurrentRomSize)];
 
-		} catch {
-			throw;
+		} finally {
+			FinalizeAssembly();
+		}
+	}
+
+	/// <summary>
+	/// Starts assembly beginning at this instance's designated entry point.
+	/// Assembly output is written to <paramref name="destination"/>,
+	/// resizing it if necessary.
+	/// <para>
+	/// Prefer this method when you have a stable or restricted size.
+	/// </para>
+	/// </summary>
+	/// <inheritdoc cref="Assemble()" path="//remarks|//exception"/>
+	public void Assemble(ref byte[] destination) {
+		ClaimAssembly();
+
+		try {
+			TryAssembly();
+
+			ReadOnlySpan<byte> romSpan = new(_romPtr, CurrentRomSize);
+
+			if (romSpan.Length != destination.Length) {
+				destination = [.. romSpan];
+
+			} else {
+				romSpan.CopyTo(destination);
+			}
 
 		} finally {
-			DeallocRomBuffer();
+			FinalizeAssembly();
 		}
 	}
 
@@ -266,8 +292,8 @@ public unsafe abstract partial class Assembler : IDisposable {
 	/// Data is written directly to the file specified.
 	/// </summary>
 	/// <inheritdoc cref="Assemble()" path="//remarks|//exception"/>
-	public void AssembleFile(string outputFilePath) {
-		ThrowIfAssembling();
+	public void AssembleToFile(string outputFilePath) {
+		ClaimAssembly();
 
 		try {
 			TryAssembly();
@@ -276,21 +302,39 @@ public unsafe abstract partial class Assembler : IDisposable {
 
 			stream.Position = 0;
 			stream.SetLength(0);
-
 			stream.Write(new ReadOnlySpan<byte>(_romPtr, CurrentRomSize));
 			stream.Flush(true);
 
-		} catch {
-			throw;
-
 		} finally {
-			DeallocRomBuffer();
+			FinalizeAssembly();
 		}
 	}
 
-	/// <inheritdoc cref="AssembleFile(string)"/>
-	public void AssembleFile(FileInfo outputFile) {
-		AssembleFile(outputFile.FullName);
+	/// <inheritdoc cref="AssembleToFile(string)"/>
+	public void AssembleToFile(FileInfo outputFile) {
+		AssembleToFile(outputFile.FullName);
+	}
+
+	/// <summary>
+	/// Starts assembly beginning at the designated entry point.
+	/// Data is written directly to the given stream.
+	/// </summary>
+	/// <inheritdoc cref="Assemble()" path="//remarks|//exception"/>
+	public void AssembleToStream(Stream stream) {
+		ClaimAssembly();
+
+		try {
+			TryAssembly();
+
+			stream.Position = 0;
+			stream.SetLength(0);
+
+			stream.Write(new ReadOnlySpan<byte>(_romPtr, CurrentRomSize));
+			stream.Flush();
+
+		} finally {
+			FinalizeAssembly();
+		}
 	}
 
 	/// <remarks>
@@ -302,15 +346,23 @@ public unsafe abstract partial class Assembler : IDisposable {
 	private void ThrowIfAssembling() {
 		ObjectDisposedException.ThrowIf(_disposed, this);
 
-		if (Busy) {
-			ThrowBusy();
-
-			[DoesNotReturn]
-			[StackTraceHidden]
-			static void ThrowBusy() {
-				throw new InvalidOperationException("This action cannot be performed while assembly is occurring.");
-			}
+		if (_busy) {
+			BusyThrow();
 		}
+	}
+
+	[StackTraceHidden]
+	private void ClaimAssembly() {
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (Interlocked.CompareExchange(ref _busy, value: true, comparand: false)) {
+			BusyThrow();
+		}
+	}
+
+	[DoesNotReturn]
+	[StackTraceHidden]
+	private static void BusyThrow() {
+		throw new InvalidOperationException("This action cannot be performed while assembly is occurring.");
 	}
 
 	/// <summary>
@@ -328,7 +380,7 @@ public unsafe abstract partial class Assembler : IDisposable {
 
 	/// <inheritdoc/>
 	protected virtual void Dispose(bool disposing) {
-		Busy = true;
+		_busy = true;
 
 		if (_disposed) {
 			return;

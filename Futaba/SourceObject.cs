@@ -4,14 +4,17 @@ internal enum SourceObjectType {
 	Empty = 0,
 	SourceFile,
 
-	TrackedType,
+	/// <summary>
+	/// Values after this are unwatched and thus have special disposal concerns
+	/// </summary>
+	UnwatchedTypes,
 	Macro,
 }
 
 internal unsafe abstract class SourceObject : IDisposable {
 	protected const int BufferPadding = 32;
 	public abstract string ObjectName { get; }
-	protected char* AllocBlock { get; set; }
+	protected char* _allocBlock;
 	public char* SourceStart { get; protected set; }
 	public char* SourceEnd { get; protected set; }
 	public abstract string? DirectoryName { get; }
@@ -25,7 +28,7 @@ internal unsafe abstract class SourceObject : IDisposable {
 	protected void ApplyPadding() {
 		// add some padding to obviate bounds checking
 		new Span<char>(SourceEnd, BufferPadding).Fill(BadChar);
-		new Span<char>(AllocBlock, BufferPadding).Fill(BadChar);
+		new Span<char>(_allocBlock, BufferPadding).Fill(BadChar);
 	}
 
 	protected static char* Allocate(int length) {
@@ -41,13 +44,15 @@ internal unsafe abstract class SourceObject : IDisposable {
 	protected virtual void Dispose(bool disposing) {
 		if (_disposed) return;
 
+		if (_allocBlock != default) {
+			NativeMemory.AlignedFree(_allocBlock);
+		}
+
 		if (disposing) {
 			DisposeResources();
 		}
 
 		_disposed = true;
-
-		NativeMemory.AlignedFree(AllocBlock);
 	}
 
 	protected abstract void DisposeResources();

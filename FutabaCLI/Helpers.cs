@@ -19,6 +19,12 @@ internal static class Helpers {
 		return ret;
 	}
 
+	internal static void DrainKeyBuffer() {
+		while (Console.KeyAvailable) {
+			Console.ReadKey(true);
+		}
+	}
+
 	extension(Stream strm) {
 		public void Clear() {
 			strm.Position = 0;
@@ -53,6 +59,7 @@ internal static class Helpers {
 				}
 
 				return f;
+
 			} catch (IOException) {
 				int timeWasted = (int) Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 
@@ -81,6 +88,7 @@ internal static class Helpers {
 				}
 
 				return;
+
 			} catch (IOException) {
 				int timeWasted = (int) Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 
