@@ -11,6 +11,12 @@ internal interface IExpressionReturn : IFormattable {
 		get => Value.AsInt();
 	}
 
+	public long ValueInt64 {
+		[DebuggerStepThrough]
+		[MethodImpl(MethodImplOptions.AggressiveInlining)]
+		get => Value.AsLong();
+	}
+
 	public abstract bool Resolved { get; }
 
 	public abstract bool NeedsRequest { get; }

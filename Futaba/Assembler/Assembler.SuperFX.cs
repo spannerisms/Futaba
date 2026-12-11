@@ -213,10 +213,10 @@ unsafe partial class Assembler {
 				if (IsImmediate(opstr, out var linkval)) {
 					if (linkval.Resolved) {
 						byte linkop = 0x90;
-						byte linkv = (byte) linkval.ValueInt32;
+						long linkLong = linkval.ValueInt64;
 
-						if (LinkTester(linkv)) {
-							linkop |= linkv;
+						if (LinkTester(linkLong)) {
+							linkop |= (byte) linkLong;
 						} else {
 							linkop |= 1;
 						}
@@ -351,13 +351,13 @@ unsafe partial class Assembler {
 				if (opstr.SplitByComma(out var movesDest, out var movesSrc)) {
 					// IMPORTANT this OR should not short-circuit - both operands need to be parsed
 					if (!TryGetRegister(movesDest, out byte movesDestReg) | !TryGetRegister(movesSrc, out byte moveSrcReg)) {
-						RegistersOnlyAll();
+						RegistersOnly(0, 15);
 					}
 
 					movesOpD |= movesDestReg;
 					movesOpS |= moveSrcReg;
 				} else {
-					RegistersOnlyAll();
+					RegistersOnly(0, 15);
 				}
 
 				WriteOpB(movesOpD, movesOpS);
@@ -436,7 +436,7 @@ unsafe partial class Assembler {
 		}
 
 		bool IsImmediate(OperandString argstr, [NotNullWhen(true)] out IExpressionReturn? expr) {
-			if (argstr.First is '#') {
+			if (argstr.First is AsmSyntax.Immediate) {
 				expr = ParseOperandSliced(argstr, 1);
 				return true;
 			} else {
@@ -446,8 +446,8 @@ unsafe partial class Assembler {
 		}
 
 		bool IsIndirect(OperandString argstr, [NotNullWhen(true)] out IExpressionReturn? expr) {
-			if (argstr.First is '(' && argstr.Last is ')') {
-				expr = ParseOperandSliced(argstr, 1, 1);
+			if (argstr.IsEntirelyParenthesized(out OperandString parenSlice)) {
+				expr = ParseOperand(parenSlice);
 				return true;
 			} else {
 				expr = null;
@@ -484,6 +484,8 @@ unsafe partial class Assembler {
 								WriteOpB(movewRegD, movewRegS);
 							}
 						}
+					} else {
+						InvalidAddressingMode();
 					}
 				} else if (TryGetRegister(movewDest, out movewRegD)) {
 					if (TryGetIndirectRegister(movewSrc, out movewRegS)) {
@@ -580,16 +582,12 @@ unsafe partial class Assembler {
 			}
 		}
 
-		void RegistersOnlyAll() {
-			RegistersOnly(0, 15);
-		}
-
 		void RegistersOnly(int rmin, int rmax) {
 			Error(MsgInfo.InvalidAddressingMode, $"This instruction only accepts registers R{rmin}-R{rmax}.");
 		}
 
 		void StLmWarning() {
-			Error(MsgInfo.InvalidAddressingMode, $"This instruction only accepts paren-wrapped registers R0-R11.");
+			Error(MsgInfo.InvalidAddressingMode, $"This instruction only accepts parenthesis-wrapped registers R0-R11.");
 		}
 
 		void AssembleIorR(OperandString argstr, byte opcode, bool shortRn, bool allowZero) {
@@ -597,16 +595,22 @@ unsafe partial class Assembler {
 				byte preop = (byte) (shortRn ? 0x3E : 0x3F);
 
 				if (val.Resolved) {
-					byte pval = (byte) (val.ValueInt32 & 0xF);
+					long pval = val.ValueInt64;
 
-					if (allowZero || TestFor0(pval)) {
-						opcode |= pval;
+					if ((allowZero && pval is 0) || TestFor0(pval)) {
+						opcode |= (byte) (pval & 0xF);
 					} else {
 						opcode |= 1;
 					}
+
 					WriteOpB(preop, opcode);
+
 				} else {
-					WriteOpB(preop, new Sfx4Bit(val, opcode, TestFor0));
+					if (allowZero) {
+						WriteOpB(preop, new Sfx4Bit(val, opcode, TestGsuImmediate));
+					} else {
+						WriteOpB(preop, new Sfx4Bit(val, opcode, TestFor0));
+					}
 				}
 			} else if (TryGetRegister(argstr, out byte reg)) {
 				if (allowZero || reg is not 0) {
@@ -1001,7 +1005,7 @@ unsafe partial class Assembler {
 	}
 
 	// methods that let us call Error to simplify the resolution logic
-	private bool TestFor0(int val) {
+	private bool TestFor0(long val) {
 		if (val is > 0 and < 16) {
 			return true;
 		} else {
@@ -1010,8 +1014,17 @@ unsafe partial class Assembler {
 		}
 	}
 
-	private bool LinkTester(int linktest) {
-		if (linktest is 0 or > 4) {
+	private bool TestGsuImmediate(long val) {
+		if (val is >= 0 and < 16) {
+			return true;
+		} else {
+			Error(MsgInfo.InvalidAddressingMode, "This instruction only accepts values of 1-15.");
+			return false;
+		}
+	}
+
+	private bool LinkTester(long linktest) {
+		if (linktest is < 1 or > 4) {
 			Error(MsgInfo.InvalidAddressingMode, "This instruction only accepts values of 1-4.");
 			return false;
 		} else {
@@ -1020,7 +1033,7 @@ unsafe partial class Assembler {
 	}
 }
 
-file sealed class Sfx4Bit(IExpressionReturn item, byte opcode, Func<int, bool> tester) : IExpressionReturn {
+file sealed class Sfx4Bit(IExpressionReturn item, byte opcode, Func<long, bool> tester) : IExpressionReturn {
 	public ExpressionState ReturnState => item.ReturnState;
 
 	public bool Resolved { get; private set; } = false;

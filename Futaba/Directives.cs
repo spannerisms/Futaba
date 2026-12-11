@@ -5,38 +5,6 @@ namespace Futaba;
 internal static class Directives {
 	internal const int LongestDirectiveLength = 15;
 
-	internal const char SPLAT = '*';
-	internal const char BadChar = '\xEEEE';
-
-	internal const char
-		SublabelDelimiter = '.',
-		SymbolContextAccess = ':',
-		InternalVariableToken = ':',
-		CommandSeparator = ':',
-
-		ImmediateMode = '#',
-		ARegister = 'A',
-		XRegister = 'X',
-		YRegister = 'Y',
-		StackRelative = 'S',
-
-		IndirectLongOpen = '[',
-		IndirectLongClose = ']',
-
-		RepeatOp = '#',
-		BranchLiteral = '#',
-		BROP = SPLAT,
-		JNOP = '&',
-		BTYS = '<',
-
-		IndexToken65816 = ',',
-		IndexTokenSPC700 = '+',
-
-		CharDelim = '\'',
-		CommentChar = ';',
-		NewLine = '\n',
-		EscapeChar = '\\';
-
 	internal const string
 		RAW                           = "raw",
 
@@ -98,9 +66,9 @@ internal static class Directives {
 		PUSHSITE                      = "pushsite",
 		PULLSITE                      = "pullsite",
 
-		IFDIRECTIVE                   = "if",
+		IF                            = "if",
 		ENDIF                         = "endif",
-		ELSEDIRECTIVE                 = "else",
+		ELSE                          = "else",
 
 		BREAKPOINTS                   = "breakpoints",
 

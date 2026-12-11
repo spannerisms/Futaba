@@ -8,7 +8,7 @@ global using System.Text;
 global using Futaba.Snes;
 global using Futaba.Symbols;
 
-global using static Futaba.Directives;
+global using static Futaba.GlobalCharacters;
 
 // We use these a lot and I got tired of typing it out
 global using CharSpan = System.ReadOnlySpan<char>;

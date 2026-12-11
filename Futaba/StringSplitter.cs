@@ -34,7 +34,7 @@ internal unsafe struct StringSplitter {
 			for (; read < theend; read++) {
 				char nextChar = *read;
 
-				if (nextChar is '"') {
+				if (nextChar is StringDelim) {
 					if (!FastRead.SkipToMatchingQuote(ref read, theend)) {
 						goto Fail;
 					}
@@ -78,7 +78,7 @@ internal unsafe struct StringSplitter {
 			for (; read < theend; read++) {
 				char nextChar = *read;
 
-				if (nextChar is '"') {
+				if (nextChar is StringDelim) {
 					if (!FastRead.SkipToMatchingQuote(ref read, theend)) {
 						goto Fail;
 					}
@@ -122,7 +122,7 @@ internal unsafe struct StringSplitter {
 			for (; read < theend; read++) {
 				char c = *read;
 
-				if (c is '"') {
+				if (c is StringDelim) {
 					if (!FastRead.SkipToMatchingQuote(ref read, theend)) {
 						goto Fail;
 					}

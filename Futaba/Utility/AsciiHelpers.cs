@@ -77,7 +77,7 @@ internal static unsafe class AsciiHelpers {
 			//get => c is ' ' or '\t' or '\r' or NewLine or CommentChar or BadChar;
 			// TODO watch this issue
 #pragma warning disable IDE0078 // Use pattern matching - https://github.com/dotnet/runtime/issues/107801
-			get => c == ' ' || c == '\t' || c == '\r' || c == CommentChar || c == NewLine || c == BadChar;
+			get => c == ' ' || c == '\t' || c == '\r' || c == AsmSyntax.Comment || c == NewLine || c == BadChar;
 #pragma warning restore IDE0078 // Use pattern matching
 		}
 

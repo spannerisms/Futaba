@@ -118,6 +118,7 @@ unsafe partial class Assembler {
 					CharSpan funcName = CharSpanHelpers.CreateSpan(symbolNameStart, opreading);
 					opreading++;
 					last = new FunctionToken(new string(funcName));
+
 				} else {
 					int sublen = FastRead.GetSublabelRunLength(opreading, opend);
 					opreading += sublen;
@@ -135,7 +136,7 @@ unsafe partial class Assembler {
 				break;
 
 			// DOT
-			case '.':
+			case AsmSyntax.SublabelDelimiter:
 				if (TryExpandSublabelName(ref opreading, opend, out var sublabelexpanded)) {
 					ExpressionSymbol addLab = MakeSymbolToken(sublabelexpanded, context, ref opreading, opend);
 
@@ -189,7 +190,7 @@ unsafe partial class Assembler {
 				break;
 
 			// SINGLE QUOTE
-			case '\'':
+			case CharDelim:
 				if (TryMakeCharacterToken(ref opreading, opend, out var ctok)) {
 					if (opreading == opend) {
 						return ctok;
@@ -202,7 +203,7 @@ unsafe partial class Assembler {
 				return InvalidExpression.SyntaxError;
 
 			// VARIABLES
-			case '!':
+			case AsmSyntax.VarToken:
 				if (TryMakeVariableToken(ref opreading, opend, out var vartok)) {
 					if (opreading == opend) {
 						return vartok;
@@ -516,7 +517,7 @@ unsafe partial class Assembler {
 					goto Advance1;
 
 				// DOT
-				case '.':
+				case AsmSyntax.SublabelDelimiter:
 					if (TryExpandSublabelName(ref exprReading, exprEnd, out var sublabelexpanded)) {
 						last = MakeSymbolToken(sublabelexpanded, context, ref exprReading, exprEnd);
 						tokens.Add(last);
@@ -536,7 +537,7 @@ unsafe partial class Assembler {
 					goto InvalidCharacter;
 
 				// EXCLAMATION MARK
-				case '!':
+				case AsmSyntax.VarToken:
 					// internal variables handled in TryMakeVariableToken
 					switch (ExprPeek()) {
 						case '=':
@@ -595,7 +596,7 @@ unsafe partial class Assembler {
 					goto InvalidCharacter;
 
 				// SINGLE QUOTE
-				case '\'':
+				case CharDelim:
 					if (TryMakeCharacterToken(ref exprReading, exprEnd, out var ctok)) {
 						last = ctok;
 						tokens.Add(last);
@@ -605,7 +606,7 @@ unsafe partial class Assembler {
 					goto Invalid;
 
 				// DOUBLE QUOTE
-				case '"':
+				case StringDelim:
 					if (TryReadAndExplodeStringContents(ref exprReading, exprEnd, out string? str)) {
 						last = new StringToken(str, _currentEncoder);
 						tokens.Add(last);
@@ -619,14 +620,14 @@ unsafe partial class Assembler {
 				case '#':
 				case '@':
 				case ':':
-				case '\\':
 				case '`':
 				case '}':
 				case '[':
+				case EscapeChar:
 					goto InvalidCharacter;
 
 				// this should never happen, but if it does, treat is as a comment
-				case ';':
+				case AsmSyntax.Comment:
 					goto Finished;
 
 				// ditto
@@ -706,7 +707,7 @@ unsafe partial class Assembler {
 		lread++;
 
 		if (lread < lend) {
-			if (*lread is InternalVariableToken) {
+			if (*lread is AsmSyntax.InternalVarDistinguisher) {
 				lread++;
 
 				if (TryReadVariableName(ref lread, lend, out CharSpan intdefname)) {
@@ -736,7 +737,7 @@ unsafe partial class Assembler {
 	}
 
 	private ExpressionSymbol MakeSymbolToken(CharSpan symbolName, SymbolContext context, ref char* lread, char* lend) {
-		if (*lread is SymbolContextAccess) {
+		if (*lread is AsmSyntax.SymbolContextAccess) {
 			context = ReadSymbolContext(ref lread, lend);
 		}
 
@@ -746,7 +747,7 @@ unsafe partial class Assembler {
 	}
 
 	private ExpressionSymbol MakeSymbolToken(string symbolName, SymbolContext context, ref char* lread, char* lend) {
-		if (*lread is SymbolContextAccess) {
+		if (*lread is AsmSyntax.SymbolContextAccess) {
 			context = ReadSymbolContext(ref lread, lend);
 		}
 

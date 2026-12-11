@@ -14,7 +14,7 @@ unsafe partial class Assembler {
 	private bool AdvanceOverWhitespace() {
 		FastRead.SkipInlineWhitespace(ref _reading, _fileEnd);
 
-		if (*_reading is CommentChar) {
+		if (*_reading is AsmSyntax.Comment) {
 			FastRead.ReadUntilLineEnd(ref _reading, _fileEnd);
 			return true;
 		}
@@ -29,7 +29,7 @@ unsafe partial class Assembler {
 			return true;
 		}
 
-		return (*rd is NewLine or CommentChar) || FastRead.TestIfColonAndSeparator(rd);
+		return (*rd is NewLine or AsmSyntax.Comment) || FastRead.TestIfColonAndSeparator(rd);
 	}
 
 	/// <summary>
@@ -58,7 +58,7 @@ unsafe partial class Assembler {
 		while (read < theend) {
 			char c = *read;
 
-			if (c is NewLine or CommentChar) {
+			if (c is NewLine or AsmSyntax.Comment) {
 				break;
 			}
 
@@ -71,7 +71,7 @@ unsafe partial class Assembler {
 				_ = FastRead.SkipToMatchingApos(ref read, theend);
 			}
 
-			if (c is '"') {
+			if (c is StringDelim) {
 				_ = FastRead.SkipToMatchingQuote(ref read, theend);
 			}
 
@@ -93,7 +93,7 @@ unsafe partial class Assembler {
 
 
 	private bool TestIsQuotedStringAndExplode(CharSpan arg, [NotNullWhen(true)] out string? exploded) {
-		if (arg is ['"', .. CharSpan contents, '"']) {
+		if (arg is [StringDelim, .. CharSpan contents, StringDelim]) {
 			exploded = ExplodeStringContents(contents);
 			return true;
 		} else {
@@ -103,7 +103,7 @@ unsafe partial class Assembler {
 	}
 
 	private bool TryGetQuotedStringExploded(CharSpan arg, [NotNullWhen(true)] out string? exploded) {
-		if (arg is ['"', .. CharSpan contents, '"']) {
+		if (arg is [StringDelim, .. CharSpan contents, StringDelim]) {
 			exploded = ExplodeStringContents(contents);
 			return true;
 		} else {
@@ -154,17 +154,17 @@ unsafe partial class Assembler {
 		for (; read < theend; read++) {
 			char c = *read;
 
-			if (c is NewLine or CommentChar) {
+			if (c is NewLine or AsmSyntax.Comment) {
 				break;
 			}
 
-			if (c is '"') {
+			if (c is StringDelim) {
 				_ = FastRead.SkipToMatchingQuote(ref read, theend);
 
 			} else if (c is CharDelim) {
 				_ = FastRead.SkipToMatchingApos(ref read, theend);
 
-			} else if (c is ':') {
+			} else if (c is AsmSyntax.CommandSeparator) {
 				if (FastRead.ColonIsSeparator(read)) {
 					preContents = new(_reading, read);
 					_reading = read + 1;
@@ -223,7 +223,7 @@ unsafe partial class Assembler {
 		if (len is < 1) {
 			return string.Empty;
 
-		} else if (len > LongestDirectiveLength) {
+		} else if (len > Directives.LongestDirectiveLength) {
 			// if it's too long, it will definitely fail
 			// so just return without transforming
 			return cspan;
@@ -318,19 +318,19 @@ unsafe partial class Assembler {
 			if (c is NewLine) {
 				break;
 
-			} else if (c is CommentChar) {
+			} else if (c is AsmSyntax.Comment) {
 				_reading = read + 1;
 				FastRead.ReadUntilLineEnd(ref _reading, theend);
 				goto FinishUp;
 
-			} else if (c is CommandSeparator && FastRead.ColonIsSeparator(read)) {
+			} else if (c is AsmSyntax.CommandSeparator && FastRead.ColonIsSeparator(read)) {
 				_reading = read + 2;
 				goto FinishUp;
 
 			} else if (c is CharDelim) {
 				_ = FastRead.SkipToMatchingApos(ref read, theend);
 
-			} else if (c is '"') {
+			} else if (c is StringDelim) {
 				FastRead.SkipToMatchingQuote(ref read, theend);
 			}
 		}
@@ -355,14 +355,14 @@ unsafe partial class Assembler {
 		for (; read < theend; read++) {
 			char c = *read;
 
-			if (c is NewLine or CommentChar) {
+			if (c is NewLine or AsmSyntax.Comment) {
 				break;
 
 			} else if (c is CharDelim) {
 				if (FastRead.SkipToMatchingApos(ref read, theend)) continue;
 				break;
 
-			} else if (c is '"') {
+			} else if (c is StringDelim) {
 				if (FastRead.SkipToMatchingQuote(ref read, theend)) continue;
 				break;
 
@@ -370,7 +370,7 @@ unsafe partial class Assembler {
 				if (FastRead.SkipToMatchingParenthesis(ref read, theend)) continue;
 				break;
 
-			} else if (c is CommandSeparator && FastRead.ColonIsSeparator(read)) {
+			} else if (c is AsmSyntax.CommandSeparator && FastRead.ColonIsSeparator(read)) {
 				break;
 
 			} else if (c is ',') {
@@ -467,7 +467,7 @@ unsafe partial class Assembler {
 		for (; read < theend; read++) {
 			char c = *read;
 
-			if (c is '"') {
+			if (c is StringDelim) {
 				if (!FastRead.SkipToMatchingQuote(ref read, theend)) {
 					break;
 				}
@@ -492,10 +492,10 @@ unsafe partial class Assembler {
 				_reading = read;
 				return true;
 
-			} else if (c is NewLine or CommentChar) {
+			} else if (c is NewLine or AsmSyntax.Comment) {
 				break;
 
-			} else if (c is CommandSeparator && FastRead.ColonIsSeparator(read)) {
+			} else if (c is AsmSyntax.CommandSeparator && FastRead.ColonIsSeparator(read)) {
 				break;
 			}
 		}
@@ -511,7 +511,7 @@ unsafe partial class Assembler {
 	private bool TryReadStringWithParams(OperandString strArg, [NotNullWhen(true)] out string? strparsed, out SnesEncoder encoding) {
 		encoding = _currentEncoder;
 
-		if (strArg.First is not '"') {
+		if (strArg.First is not StringDelim) {
 			strparsed = null;
 			return false;
 		}

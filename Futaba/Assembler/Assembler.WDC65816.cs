@@ -86,7 +86,7 @@ unsafe partial class Assembler {
 			case OpWdc.BEQ: /*                                                 */ NoTokens(size); AssembleBranch(opstr, 0xF0); break;
 
 			case OpWdc.BIT:
-				if (opstr.First is ImmediateMode) {
+				if (opstr.First is AsmSyntax.Immediate) {
 					(mode, opval) = HandleImmediate(opstr, size);
 					switch (mode) {
 						case AddressingMode.Immediate8: /*                     */ WriteOpB(0x89, opval); break;
@@ -239,12 +239,12 @@ unsafe partial class Assembler {
 				if (opstr.IsEmpty) {
 					MissingOperand();
 
-				} else if (opstr.OnlyCharIs(JNOP)) {
+				} else if (opstr.OnlyCharIs(AsmSyntax.JNOP)) {
 					WriteOpL(0x5C, Provenance + 4);
 
 				} else {
-					if (opstr.First is IndirectLongOpen) {
-						if (opstr.Last is IndirectLongClose) {
+					if (opstr.First is AsmSyntax.IndirectLongOpen) {
+						if (opstr.Last is AsmSyntax.IndirectLongClose) {
 							opval = ParseOperandSliced(opstr, 1, 1);
 
 							if (size is SizeToken.W) {
@@ -272,13 +272,13 @@ unsafe partial class Assembler {
 					MissingOperand();
 					PlaceholderOp(0x4C, 2);
 
-				} else if (opstr.OnlyCharIs(JNOP)) {
+				} else if (opstr.OnlyCharIs(AsmSyntax.JNOP)) {
 					WriteOpW(0x4C, Provenance + 3);
 
 				} else {
 					if (opstr.IsEntirelyParenthesized(out OperandString jmid)) {
-						if (jmid.HasIndexer(IndexToken65816, out char jind, out OperandString jindstr)) {
-							if (jind.CiIs(XRegister)) {
+						if (jmid.HasIndexer(AsmSyntax.Indexer65816, out char jind, out OperandString jindstr)) {
+							if (jind.CiIs(AsmSyntax.X)) {
 								opval = ParseOperand(jindstr);
 
 								if (size is SizeToken.W) {
@@ -336,8 +336,8 @@ unsafe partial class Assembler {
 
 				} else {
 					if (opstr.IsEntirelyParenthesized(out OperandString jmid)) {
-						if (jmid.HasIndexer(IndexToken65816, out char jind, out OperandString jindstr)) {
-							if (jind.CiIs(XRegister)) {
+						if (jmid.HasIndexer(AsmSyntax.Indexer65816, out char jind, out OperandString jindstr)) {
+							if (jind.CiIs(AsmSyntax.X)) {
 								opval = ParseOperand(jindstr);
 
 								if (size is SizeToken.W) {
@@ -394,7 +394,7 @@ unsafe partial class Assembler {
 				break;
 
 			case OpWdc.LDX:
-				(mode, opval) = CheckIndexerLoadModes(opstr, size, YRegister);
+				(mode, opval) = CheckIndexerLoadModes(opstr, size, AsmSyntax.Y);
 				switch (mode) {
 					case AddressingMode.Empty: /*                              */ MissingOperand(); break;
 					case AddressingMode.DirectPage: /*                         */ WriteOpB(0xA6, opval); break;
@@ -409,7 +409,7 @@ unsafe partial class Assembler {
 				break;
 
 			case OpWdc.LDY:
-				(mode, opval) = CheckIndexerLoadModes(opstr, size, XRegister);
+				(mode, opval) = CheckIndexerLoadModes(opstr, size, AsmSyntax.X);
 				switch (mode) {
 					case AddressingMode.Empty: /*                              */ MissingOperand(); break;
 					case AddressingMode.DirectPage: /*                         */ WriteOpB(0xA4, opval); break;
@@ -603,7 +603,7 @@ unsafe partial class Assembler {
 			case OpWdc.STP: /*                                                 */ AssembleImplied(opstr, size, 0xDB); break;
 
 			case OpWdc.STX:
-				(mode, opval) = CheckIndexerStoreModes(opstr, size, YRegister);
+				(mode, opval) = CheckIndexerStoreModes(opstr, size, AsmSyntax.Y);
 				switch (mode) {
 					case AddressingMode.Empty: /*                              */ MissingOperand(); break;
 					case AddressingMode.DirectPage: /*                         */ WriteOpB(0x86, opval); break;
@@ -615,7 +615,7 @@ unsafe partial class Assembler {
 				break;
 
 			case OpWdc.STY:
-				(mode, opval) = CheckIndexerStoreModes(opstr, size, XRegister);
+				(mode, opval) = CheckIndexerStoreModes(opstr, size, AsmSyntax.X);
 				switch (mode) {
 					case AddressingMode.Empty: /*                              */ MissingOperand(); break;
 					case AddressingMode.DirectPage: /*                         */ WriteOpB(0x84, opval); break;
@@ -745,28 +745,28 @@ unsafe partial class Assembler {
 				return (AddressingMode.Empty, MathHelpers.InvalidExpression);
 			}
 
-			if (argstr.GetUnchecked(0) is '#') {
+			if (argstr.GetUnchecked(0) is AsmSyntax.Immediate) {
 				return HandleImmediate(argstr, argsize);
 			}
 
 			// check for indexers
-			if (argstr.HasIndexer(IndexToken65816, out char ind, out OperandString indstr)) {
+			if (argstr.HasIndexer(AsmSyntax.Indexer65816, out char ind, out OperandString indstr)) {
 				ind = ind.FastUpper();
 
-				if (ind is XRegister) {
+				if (ind is AsmSyntax.X) {
 					// it must be dp, abs, or long
 					return PickBWL(indstr, argsize, AddressingMode.DirectPageIndexedX, AddressingMode.AbsoluteIndexedX, AddressingMode.AbsoluteLongIndexedX);
 
-				} else if (ind is YRegister) {
-					if (indstr.First is IndirectLongOpen) {
+				} else if (ind is AsmSyntax.Y) {
+					if (indstr.First is AsmSyntax.IndirectLongOpen) {
 						// nested so it doesn't test anything else
-						if (indstr.Last is IndirectLongClose) {
+						if (indstr.Last is AsmSyntax.IndirectLongClose) {
 							AggroDotB(argsize);
 							return (AddressingMode.DirectPageIndirectLongIndexedY, ParseOperandSliced(indstr, 1, 1));
 						}
 					} else if (indstr.IsEntirelyParenthesized(out OperandString indSlice)) {
 						// (i,S),Y
-						if (indSlice.HasSpecificIndexer(IndexToken65816, StackRelative, out OperandString indsy)) {
+						if (indSlice.HasSpecificIndexer(AsmSyntax.Indexer65816, AsmSyntax.S, out OperandString indsy)) {
 							NoTokens(argsize);
 							return (AddressingMode.StackRelativeIndirectIndexedY, ParseOperand(indsy));
 
@@ -780,22 +780,22 @@ unsafe partial class Assembler {
 					AggroDotW(argsize);
 					return (AddressingMode.AbsoluteIndexedY, ParseOperand(indstr));
 
-				} else if (ind is StackRelative) {
+				} else if (ind is AsmSyntax.S) {
 					NoTokens(argsize);
 					return (AddressingMode.StackRelative, ParseOperand(indstr));
 				}
 			} else {
 				// if it has no indexers, then it's either indirect or "normal"
-				if (argstr.GetUnchecked(0) is IndirectLongOpen) {
+				if (argstr.GetUnchecked(0) is AsmSyntax.IndirectLongOpen) {
 					// nested so it doesn't test anything else
-					if (argstr.Last is IndirectLongClose) {
+					if (argstr.Last is AsmSyntax.IndirectLongClose) {
 						AggroDotB(argsize);
 						return (AddressingMode.DirectPageIndirectLong, ParseOperandSliced(argstr, 1, 1));
 					}
 				} else if (argstr.IsEntirelyParenthesized(out OperandString indSlice)) {
 					AggroDotB(argsize);
 
-					if (indSlice.HasSpecificIndexer(IndexToken65816, XRegister, out OperandString indxind)) {
+					if (indSlice.HasSpecificIndexer(AsmSyntax.Indexer65816, AsmSyntax.X, out OperandString indxind)) {
 						return (AddressingMode.DirectPageIndirectIndexedX, ParseOperand(indxind));
 
 					} else {
@@ -823,7 +823,7 @@ unsafe partial class Assembler {
 			}
 
 			// dp,X or abs,X
-			if (argstr.HasSpecificIndexer(IndexToken65816, XRegister, out OperandString indx)) {
+			if (argstr.HasSpecificIndexer(AsmSyntax.Indexer65816, AsmSyntax.X, out OperandString indx)) {
 				return PickBW(indx, argsize, AddressingMode.DirectPageIndexedX, AddressingMode.AbsoluteIndexedX);
 
 			} else { // otherwise it's dp or abs
@@ -861,7 +861,7 @@ unsafe partial class Assembler {
 				return (AddressingMode.Empty, MathHelpers.InvalidExpression);
 			}
 
-			if (argstr.GetUnchecked(0) is ImmediateMode) {
+			if (argstr.GetUnchecked(0) is AsmSyntax.Immediate) {
 				return HandleImmediate(argstr, argsize);
 
 			} else {
@@ -875,18 +875,18 @@ unsafe partial class Assembler {
 				return (AddressingMode.Empty, MathHelpers.InvalidExpression);
 			}
 
-			if (argstr.GetUnchecked(0) is ImmediateMode) {
+			if (argstr.GetUnchecked(0) is AsmSyntax.Immediate) {
 				return HandleImmediate(argstr, argsize);
 			}
 
-			if (argstr.HasIndexer(IndexToken65816, out char reg, out OperandString indstr)) {
-				if (allowedIndexer is XRegister) {
-					if (reg.CiIs(XRegister)) {
+			if (argstr.HasIndexer(AsmSyntax.Indexer65816, out char reg, out OperandString indstr)) {
+				if (allowedIndexer is AsmSyntax.X) {
+					if (reg.CiIs(AsmSyntax.X)) {
 						return PickBW(indstr, argsize, AddressingMode.DirectPageIndexedX, AddressingMode.AbsoluteIndexedX);
 					}
 
 				} else /* if (allowedIndexer is YRegister) */ {
-					if (reg.CiIs(YRegister)) {
+					if (reg.CiIs(AsmSyntax.Y)) {
 						return PickBW(indstr, argsize, AddressingMode.DirectPageIndexedY, AddressingMode.AbsoluteIndexedY);
 					}
 				}
@@ -904,11 +904,11 @@ unsafe partial class Assembler {
 				return (AddressingMode.Empty, MathHelpers.InvalidExpression);
 			}
 
-			if (argstr.HasIndexer(IndexToken65816, out char reg, out OperandString indstr)) {
+			if (argstr.HasIndexer(AsmSyntax.Indexer65816, out char reg, out OperandString indstr)) {
 				if (reg.CiIs(allowedIndexer)) {
 					AggroDotB(argsize);
 
-					if (allowedIndexer is XRegister) {
+					if (allowedIndexer is AsmSyntax.X) {
 						return (AddressingMode.DirectPageIndexedX, ParseOperand(indstr));
 
 					} else {
@@ -931,7 +931,7 @@ unsafe partial class Assembler {
 			if (argstr.IsEmpty) {
 				WriteOpImplied(opcode);
 
-			} else if (argstr.GetUnchecked(0) is ImmediateMode) {
+			} else if (argstr.GetUnchecked(0) is AsmSyntax.Immediate) {
 				DoRepeating(opcode, argstr);
 
 			} else {
@@ -952,11 +952,11 @@ unsafe partial class Assembler {
 			char c = argstr.GetUnchecked(0);
 
 			// special case for explicitly addressing the accumulator
-			if (c.CiIs(ARegister) && len is 1) {
+			if (c.CiIs(AsmSyntax.A) && len is 1) {
 				WriteOpImplied(opcode);
 				return true;
 
-			} else if (c is RepeatOp) {
+			} else if (c is AsmSyntax.RepeatOp) {
 				DoRepeating(opcode, argstr);
 				return true;
 			}
@@ -1002,7 +1002,7 @@ unsafe partial class Assembler {
 					// we'll let the performance take the picosecond hit
 					// for the extra comparison here
 					if (opcode is 0x82) {
-						if (c is BROP) {
+						if (c is AsmSyntax.BROP) {
 							if (TryAdvanceProgramCounter(3)) {
 								_pcPtr[0] = opcode;
 								// No operand write
@@ -1010,18 +1010,18 @@ unsafe partial class Assembler {
 							}
 							return;
 
-						} else if (c is JNOP) {
+						} else if (c is AsmSyntax.JNOP) {
 							WriteOpW(opcode, 0x0000);
 							return;
 
-						} else if (c is BTYS) {
+						} else if (c is AsmSyntax.BTYS) {
 							WriteOpW(opcode, -3);
 							return;
 						}
 					}
 				}
 
-				if (c is BranchLiteral) {
+				if (c is AsmSyntax.BranchLiteral) {
 					WriteOpW(opcode, ParseOperandSliced(argstr, 1));
 
 				} else {
@@ -1039,7 +1039,7 @@ unsafe partial class Assembler {
 			if (argstr.IsEmpty) {
 				WriteOpB(opcode, 0);
 
-			} else if (argstr.GetUnchecked(0) is not ImmediateMode) {
+			} else if (argstr.GetUnchecked(0) is not AsmSyntax.Immediate) {
 				InvalidAddressingMode();
 				PlaceholderOp(opcode, 1);
 
@@ -1058,7 +1058,7 @@ unsafe partial class Assembler {
 				MissingOperand();
 				PlaceholderOp(opcode, 1);
 
-			} else if (argstr.GetUnchecked(0) is ImmediateMode) {
+			} else if (argstr.GetUnchecked(0) is AsmSyntax.Immediate) {
 				if (argstr[1] is '[' && argstr.Last is ']') {
 					byte flags = 0;
 					var flg = argstr.SliceBothEnds(2, 1).AsSpan();

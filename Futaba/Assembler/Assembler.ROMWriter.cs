@@ -468,21 +468,21 @@ unsafe partial class Assembler {
 
 			// check for special characters
 			if (length is 1) {
-				if (firstChar is BROP) {
+				if (firstChar is AsmSyntax.BROP) {
 					WriteOpBrop(opcode);
 					return;
 
-				} else if (firstChar is JNOP) {
+				} else if (firstChar is AsmSyntax.JNOP) {
 					WriteOpB(opcode, 0x00);
 					return;
 
-				} else if (firstChar is BTYS) {
+				} else if (firstChar is AsmSyntax.BTYS) {
 					WriteOpB(opcode, 0xFE);
 					return;
 				}
 			}
 
-			if (firstChar is BranchLiteral) {
+			if (firstChar is AsmSyntax.BranchLiteral) {
 				WriteOpB(opcode, ParseOperandSliced(argstr, 1));
 			} else {
 				WriteOpRel8(opcode, ParseOperand(argstr));

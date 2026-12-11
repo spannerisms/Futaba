@@ -198,11 +198,11 @@ unsafe partial class Assembler {
 				// everything else is some sort of interesting character!
 				switch (nextChar) {
 					// skip over comments
-					case CommentChar:
+					case AsmSyntax.Comment:
 						FastRead.ReadUntilLineEnd(ref _reading, _fileEnd);
 						continue;
 
-					case ':':
+					case AsmSyntax.CommandSeparator:
 						if (FastRead.ColonIsSeparator(_reading)) {
 							_reading += 2;
 						} else {
@@ -215,7 +215,7 @@ unsafe partial class Assembler {
 						GenerateAddressMarker();
 						continue;
 
-					case '!':
+					case AsmSyntax.VarToken:
 						DeclareVariable();
 						continue;
 
@@ -236,7 +236,7 @@ unsafe partial class Assembler {
 						GenerateBuoy();
 						continue;
 
-					case '.':
+					case AsmSyntax.SublabelDelimiter:
 						GenerateSublabel();
 						continue;
 
@@ -291,7 +291,7 @@ unsafe partial class Assembler {
 								UpdateHierarchy(addLabel.Name, 0);
 
 								if (_pooling) {
-									Error($"Use '{ENDPOOL}' before declaring a new hierarchy.");
+									Error($"Use '{Directives.ENDPOOL}' before declaring a new hierarchy.");
 									ClearPools();
 								}
 							}
@@ -363,29 +363,29 @@ unsafe partial class Assembler {
 		// Assume everything else is a directive
 		int directiveLength = directive.Length;
 
-		if (directiveLength <= LongestDirectiveLength) {
+		if (directiveLength <= Directives.LongestDirectiveLength) {
 			scoped Span<char> directiveLower = stackalloc char[directiveLength];
 			directive.FastLower(directiveLower);
 
 			switch (directiveLower) {
-				case PILING:
+				case Directives.PILING:
 					Directive_PILING();
 					return;
 
-				case DOCK:
+				case Directives.DOCK:
 					Directive_DOCK();
 					return;
 
-				case UNDOCK:
+				case Directives.UNDOCK:
 					_currentSegment = null;
 					FinishCommand();
 					return;
 
-				case POOL:
+				case Directives.POOL:
 					Directive_POOL();
 					return;
 
-				case ENDPOOL:
+				case Directives.ENDPOOL:
 					if (!_pooling) {
 						Warning("Not currently pooling.");
 					}
@@ -394,22 +394,24 @@ unsafe partial class Assembler {
 					FinishCommand();
 					return;
 
-				case INCSRC:
+				case Directives.INCSRC:
 					Directive_INCSRC();
 					return;
 
-				case INCBIN:
+				case Directives.INCBIN:
 					Directive_INCBIN();
 					return;
 
-				case ORG:
-					if (DemandSpaceWithError() && TryReadRestAsExpression(ORG, SymbolContext.RomAddress, out IExpressionReturn orgpc)) {
+				case Directives.ORG:
+					if (DemandSpaceWithError()
+						&& TryReadRestAsExpression(Directives.ORG, SymbolContext.RomAddress, out IExpressionReturn orgpc)) {
 						TryMovePC(orgpc);
 					}
 					return;
 
-				case SITE:
-					if (DemandSpaceWithError() && DemandRestOfCommand(out OperandString site)) {
+				case Directives.SITE:
+					if (DemandSpaceWithError()
+						&& DemandRestOfCommand(out OperandString site)) {
 						if (site.OnlyCharIs(SPLAT)) {
 							_inProvenance = false;
 						} else {
@@ -418,41 +420,46 @@ unsafe partial class Assembler {
 							if (siteval.Resolved) {
 								Provenance = siteval.ValueInt32;
 							} else {
-								Error_BadResolve(siteval, MsgInfo.MustBeResolvedNow(SITE));
+								Error_BadResolve(siteval, MsgInfo.MustBeResolvedNow(Directives.SITE));
 							}
 						}
 					}
 					return;
 
-				case SAFEORG:
-					if (DemandSpaceWithError() && TryReadRestAsExpression(SAFEORG, SymbolContext.RomAddress, out IExpressionReturn safeorg)) {
+				case Directives.SAFEORG:
+					if (DemandSpaceWithError()
+						&& TryReadRestAsExpression(Directives.SAFEORG, SymbolContext.RomAddress, out IExpressionReturn safeorg)) {
 						WarnCounter(safeorg.ValueInt32, _pc);
 						TryMovePC(safeorg);
 					}
 					return;
 
-				case WARNPC:
-				case GUARDPC:
-					if (DemandSpaceWithError() && TryReadRestAsExpression(GUARDPC, SymbolContext.RomAddress, out IExpressionReturn warnpc)) {
+				case Directives.WARNPC:
+				case Directives.GUARDPC:
+					if (DemandSpaceWithError()
+						&& TryReadRestAsExpression(Directives.GUARDPC, SymbolContext.RomAddress, out IExpressionReturn warnpc)) {
 						WarnCounter(warnpc.ValueInt32, _pc);
 					}
 					return;
 
-				case WARNSITE:
-				case GUARDSITE:
-					if (DemandSpaceWithError() && TryReadRestAsExpression(GUARDSITE, SymbolContext.Provenance, out IExpressionReturn warnsite)) {
+				case Directives.WARNSITE:
+				case Directives.GUARDSITE:
+					if (DemandSpaceWithError()
+						&& TryReadRestAsExpression(Directives.GUARDSITE, SymbolContext.Provenance, out IExpressionReturn warnsite)) {
 						WarnCounter(warnsite.ValueInt32, Provenance);
 					}
 					return;
 
-				case SKIP:
-					if (DemandSpaceWithError() && TryReadRestAsExpression(SKIP, SymbolContext.Default, out IExpressionReturn skipSize)) {
+				case Directives.SKIP:
+					if (DemandSpaceWithError()
+						&& TryReadRestAsExpression(Directives.SKIP, SymbolContext.Default, out IExpressionReturn skipSize)) {
 						Skip(skipSize.ValueInt32);
 					}
 					return;
 
-				case SKIPTO:
-					if (DemandSpaceWithError() && TryReadRestAsExpression(SKIPTO, SymbolContext.Provenance, out IExpressionReturn skiptoExpr)) {
+				case Directives.SKIPTO:
+					if (DemandSpaceWithError()
+						&& TryReadRestAsExpression(Directives.SKIPTO, SymbolContext.Provenance, out IExpressionReturn skiptoExpr)) {
 						int skiptoValue = skiptoExpr.ValueInt32;
 
 						if (skiptoValue > 0) {
@@ -461,7 +468,7 @@ unsafe partial class Assembler {
 							if (skipAmount >= 0) {
 								Skip(skipAmount);
 							} else {
-								Error($"Target of {SKIPTO} is behind current provenance.");
+								Error($"Target of {Directives.SKIPTO} is behind current provenance.");
 							}
 						} else {
 							Error(MsgInfo.PositiveArgument);
@@ -469,8 +476,9 @@ unsafe partial class Assembler {
 					}
 					return;
 
-				case ALIGN:
-					if (DemandSpaceWithError() && TryReadRestAsExpression(ALIGN, SymbolContext.RomAddress, out IExpressionReturn alignSize)) {
+				case Directives.ALIGN:
+					if (DemandSpaceWithError()
+						&& TryReadRestAsExpression(Directives.ALIGN, SymbolContext.RomAddress, out IExpressionReturn alignSize)) {
 						int alignValue = alignSize.ValueInt32;
 
 						if (alignValue > 0) {
@@ -485,8 +493,9 @@ unsafe partial class Assembler {
 					}
 					return;
 
-				case ARRANGE:
-					if (DemandSpaceWithError() && TryReadRestAsExpression(ARRANGE, SymbolContext.Provenance, out IExpressionReturn arrangeSize)) {
+				case Directives.ARRANGE:
+					if (DemandSpaceWithError()
+						&& TryReadRestAsExpression(Directives.ARRANGE, SymbolContext.Provenance, out IExpressionReturn arrangeSize)) {
 						int arrangeValue = arrangeSize.ValueInt32;
 
 						if (arrangeValue > 0) {
@@ -501,74 +510,74 @@ unsafe partial class Assembler {
 					}
 					return;
 
-				case PUSHPC:
+				case Directives.PUSHPC:
 					PushPC();
 					FinishCommand();
 					return;
 
-				case PULLPC:
+				case Directives.PULLPC:
 					PullPC();
 					FinishCommand();
 					return;
 
-				case PUSHSITE:
+				case Directives.PUSHSITE:
 					PushProvenance();
 					FinishCommand();
 					return;
 
-				case PULLSITE:
+				case Directives.PULLSITE:
 					PullProvenance();
 					FinishCommand();
 					return;
 
-				case BANKGUARD:
+				case Directives.BANKGUARD:
 					Directive_BANKGUARD();
 					return;
 
-				case REBANK:
+				case Directives.REBANK:
 					Directive_REBANK();
 					return;
 
-				case ALLOCATE:
+				case Directives.ALLOCATE:
 					ContextMode prev = _context;
 					_context = ContextMode.Allocation;
 					Directive_ALLOCATE();
 					_context = prev;
 					return;
 
-				case FILL:
+				case Directives.FILL:
 					Directive_FILL();
 					return;
 
-				case BREAKPOINTS:
+				case Directives.BREAKPOINTS:
 					Directive_BREAKPOINTS();
 					return;
 
-				case LANG:
-				case ARCH:
+				case Directives.LANG:
+				case Directives.ARCH:
 					Directive_LANG();
 					return;
 
-				case VECTOR:
+				case Directives.VECTOR:
 					Directive_VECTOR();
 					return;
 
-				case MMC:
+				case Directives.MMC:
 					Directive_MMC();
 					return;
 
-				case RAW:
+				case Directives.RAW:
 					Directive_RAW();
 					return;
 
-				case BYTE:
-				case WORD:
-				case LONG:
-				case DOUBLE:
-				case SIZE:
-				case COUNT:
-				case RANDOM:
-				case ENDALLOCATE:
+				case Directives.BYTE:
+				case Directives.WORD:
+				case Directives.LONG:
+				case Directives.DOUBLE:
+				case Directives.SIZE:
+				case Directives.COUNT:
+				case Directives.RANDOM:
+				case Directives.ENDALLOCATE:
 					Error(MsgInfo.UnexKeyword, directive.ToString());
 					AbortCommand();
 					return;
@@ -589,7 +598,7 @@ unsafe partial class Assembler {
 	// so they're split out for shared access.
 	private bool HandleMoreDirectives(CharSpan directive) {
 		switch (directive) {
-			case PRINT:
+			case Directives.PRINT:
 				if (TryGetPrintContents(out var contents)) {
 					if (contents is not null) {
 						MessageOut.WriteLine(contents);
@@ -599,11 +608,11 @@ unsafe partial class Assembler {
 				}
 				return true;
 
-			case PRINTF:
+			case Directives.PRINTF:
 				Directive_PRINTF();
 				return true;
 
-			case WARN:
+			case Directives.WARN:
 				if (TryGetPrintContents(out contents)) {
 					if (_errorsToConsole) {
 						Console.ForegroundColor = WarningColor;
@@ -623,7 +632,7 @@ unsafe partial class Assembler {
 				}
 				return true;
 
-			case ERROR:
+			case Directives.ERROR:
 				if (TryGetPrintContents(out contents)) {
 					if (_errorsToConsole) {
 						Console.ForegroundColor = ErrorColor;
@@ -643,43 +652,43 @@ unsafe partial class Assembler {
 				}
 				return true;
 
-			case MACRO:
+			case Directives.MACRO:
 				Directive_MACRO();
 				return true;
 
-			case FUNCTION:
+			case Directives.FUNCTION:
 				Directive_FUNCTION();
 				return true;
 
-			case REPEAT:
+			case Directives.REPEAT:
 				Directive_REPEAT();
 				return true;
 
-			case ENDREPEAT:
+			case Directives.ENDREPEAT:
 				Directive_ENDREPEAT();
 				return true;
 
-			case IFDIRECTIVE:
+			case Directives.IF:
 				Directive_IF();
 				return true;
 
-			case ELSEDIRECTIVE:
+			case Directives.ELSE:
 				Directive_ELSE();
 				return true;
 
-			case ENDIF:
+			case Directives.ENDIF:
 				Directive_ENDIF();
 				return true;
 
-			case ENCODER:
+			case Directives.ENCODER:
 				Directive_ENCODER();
 				return true;
 
-			case PILE:
+			case Directives.PILE:
 				Directive_PILE();
 				return true;
 
-			case PLOP:
+			case Directives.PLOP:
 				Directive_PLOP();
 				return true;
 		}

@@ -31,7 +31,7 @@ internal unsafe readonly struct SourceLine {
 		for (; read < theend; read++) {
 			char c = *read;
 
-			if (c is NewLine or CommentChar) {
+			if (c is NewLine or AsmSyntax.Comment) {
 				break;
 			}
 
@@ -43,7 +43,7 @@ internal unsafe readonly struct SourceLine {
 				_ = FastRead.SkipToMatchingApos(ref read, theend);
 			}
 
-			if (c is '"') {
+			if (c is StringDelim) {
 				_ = FastRead.SkipToMatchingQuote(ref read, theend);
 			}
 		}

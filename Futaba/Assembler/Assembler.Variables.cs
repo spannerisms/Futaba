@@ -5,7 +5,7 @@ unsafe partial class Assembler {
 		const string NoCompound = "Cannot perform compound assignment on a variable that does not yet exist.";
 		_reading++;
 
-		if (*_reading is InternalVariableToken) {
+		if (*_reading is AsmSyntax.InternalVarDistinguisher) {
 			Error("Internal variables are read-only.");
 			AbortCommand();
 			return;
@@ -63,14 +63,14 @@ unsafe partial class Assembler {
 		}
 
 		if (theVar is not null && theVar.VarType is VariableType.String && assignmentType is '+') {
-			if (theRest is ['"', .. OperandString operand, '"']) {
+			if (theRest is [StringDelim, .. OperandString operand, StringDelim]) {
 				string opcon = ExplodeStringContents(operand);
 				theVar.Append(opcon);
 			} else {
 				theVar.Append(theRest);
 			}
 
-		} else if (theRest is ['"', .. OperandString operand, '"']) {
+		} else if (theRest is [StringDelim, .. OperandString operand, StringDelim]) {
 			string opcon = ExplodeStringContents(operand);
 
 			switch (assignmentType) {
@@ -317,10 +317,10 @@ unsafe partial class Assembler {
 			case 't':
 				return '\t';
 
-			case '"':
+			case StringDelim:
 			case '{':
 			case '}':
-			case '!':
+			case AsmSyntax.VarToken:
 			case CharDelim:
 			case EscapeChar:
 				return c;
@@ -345,9 +345,9 @@ unsafe partial class Assembler {
 				if (++i < sublen) {
 					ret.Append(GetEscapedCharacter(str[i]));
 				}
-			} else if (c is '!') {
+			} else if (c is AsmSyntax.VarToken) {
 				if (++i == sublen) {
-					ret.Append('!');
+					ret.Append(AsmSyntax.VarToken);
 				} else {
 					char dd = str[i];
 					if (dd.IsIdentifierCharacter) {
@@ -364,24 +364,24 @@ unsafe partial class Assembler {
 									break;
 							}
 						} else {
-							Error($"Variable !{varname} not found.");
+							Error($"Variable {AsmSyntax.VarToken}{varname} not found.");
 						}
 						// check for internal variables
-					} else if (dd is ':') {
+					} else if (dd is AsmSyntax.InternalVarDistinguisher) {
 						if (++i == sublen) {
-							ret.Append("!:");
+							ret.Append(AsmSyntax.InternalVariableInvoke);
 						} else {
 							dd = str[i];
 							if (dd.IsIdentifierCharacter) {
 								CharSpan varname = ReadIdentifier(str);
 								ret.Append(GetInternalVariable(varname));
 							} else {
-								ret.Append("!:");
+								ret.Append(AsmSyntax.InternalVariableInvoke);
 								ret.Append(dd);
 							}
 						}
 					} else {
-						ret.Append('!');
+						ret.Append(AsmSyntax.VarToken);
 						ret.Append(dd);
 					}
 				}

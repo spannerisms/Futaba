@@ -249,19 +249,19 @@ public static class RomHeader {
 	/// </remarks>
 	/// <param name="data">The collection of bytes to checksum</param>
 	/// <returns>A 16-bit checksum</returns>
-	public static short CalculateChecksum(byte[] data) {
+	public static ushort CalculateChecksum(byte[] data) {
 		unsafe {
 			fixed (byte* baseptr = data) {
-				return (short) CalculateChecksum(baseptr, data.Length);
+				return CalculateChecksum(baseptr, data.Length);
 			}
 		}
 	}
 
 	/// <inheritdoc cref="CalculateChecksum(byte[])"/>
-	public static short CalculateChecksum(ReadOnlySpan<byte> data) {
+	public static ushort CalculateChecksum(ReadOnlySpan<byte> data) {
 		unsafe {
 			fixed (byte* baseptr = data) {
-				return (short) CalculateChecksum(baseptr, data.Length);
+				return CalculateChecksum(baseptr, data.Length);
 			}
 		}
 	}

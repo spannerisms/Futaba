@@ -118,19 +118,19 @@ unsafe partial class Assembler {
 				char cbneFirst = strS.First;
 
 				if (cbneLen is 1) {
-					if (cbneFirst is BROP) {
+					if (cbneFirst is AsmSyntax.BROP) {
 						WriteOpBBrop(cbneOpcode, valD);
 						break;
-					} else if (cbneFirst is JNOP) {
+					} else if (cbneFirst is AsmSyntax.JNOP) {
 						WriteOpBB(cbneOpcode, valD, 0x00);
 						break;
-					} else if (cbneFirst is BTYS) {
+					} else if (cbneFirst is AsmSyntax.BTYS) {
 						WriteOpBB(cbneOpcode, valD, 0xFD);
 						break;
 					}
 				}
 
-				if (cbneFirst is BranchLiteral) {
+				if (cbneFirst is AsmSyntax.BranchLiteral) {
 					valS = ParseOperandSliced(strS, 1);
 					WriteOpBB(cbneOpcode, valD, valS);
 				} else {
@@ -211,7 +211,7 @@ unsafe partial class Assembler {
 				char dbnzFirst = strS.First;
 
 				if (dbnzLen is 1) {
-					if (dbnzFirst is BROP) {
+					if (dbnzFirst is AsmSyntax.BROP) {
 						if (targD is SPC700Target.Y) {
 							WriteOpBrop(0xFE);
 						} else {
@@ -219,7 +219,7 @@ unsafe partial class Assembler {
 						}
 						break;
 
-					} else if (dbnzFirst is JNOP) {
+					} else if (dbnzFirst is AsmSyntax.JNOP) {
 						if (targD is SPC700Target.Y) {
 							WriteOpB(0xFE, 0x00);
 						} else {
@@ -227,7 +227,7 @@ unsafe partial class Assembler {
 						}
 						break;
 
-					} else if (dbnzFirst is BTYS) {
+					} else if (dbnzFirst is AsmSyntax.BTYS) {
 						if (targD is SPC700Target.Y) {
 							WriteOpB(0xFE, 0xFE);
 						} else {
@@ -238,7 +238,7 @@ unsafe partial class Assembler {
 					}
 				}
 
-				if (dbnzFirst is BranchLiteral) {
+				if (dbnzFirst is AsmSyntax.BranchLiteral) {
 					valS = ParseOperandSliced(strS, 1);
 
 					if (targD is SPC700Target.Y) {
@@ -752,19 +752,19 @@ unsafe partial class Assembler {
 					char c = strBranch.GetUnchecked(0);
 
 					if (branchLen is 1) {
-						if (c is BROP) {
+						if (c is AsmSyntax.BROP) {
 							WriteOpBBrop(opcode, val);
 							return;
-						} else if (c is JNOP) {
+						} else if (c is AsmSyntax.JNOP) {
 							WriteOpBB(opcode, val, 0x00);
 							return;
-						} else if (c is BTYS) {
+						} else if (c is AsmSyntax.BTYS) {
 							WriteOpBB(opcode, val, 0xFD);
 							return;
 						}
 					}
 
-					if (c is BranchLiteral) {
+					if (c is AsmSyntax.BranchLiteral) {
 						WriteOpBB(opcode, val, ParseOperandSliced(strBranch, 1));
 					} else {
 						WriteOpBRel(opcode, val, ParseOperand(strBranch));
@@ -881,13 +881,13 @@ unsafe partial class Assembler {
 
 			if (mlen is 1) {
 				char f1 = l1.FastUpper();
-				if (f1 is 'A') return (SPC700Target.A, MathHelpers.InvalidExpression);
-				if (f1 is 'X') return (SPC700Target.X, MathHelpers.InvalidExpression);
-				if (f1 is 'Y') return (SPC700Target.Y, MathHelpers.InvalidExpression);
+				if (f1 is AsmSyntax.A) return (SPC700Target.A, MathHelpers.InvalidExpression);
+				if (f1 is AsmSyntax.X) return (SPC700Target.X, MathHelpers.InvalidExpression);
+				if (f1 is AsmSyntax.Y) return (SPC700Target.Y, MathHelpers.InvalidExpression);
 				if (f1 is 'C') return (SPC700Target.C, MathHelpers.InvalidExpression);
 				if (l1 is SPLAT) return (SPC700Target.SPLAT, MathHelpers.InvalidExpression);
-				if (l1 is JNOP) return (SPC700Target.JNOP, MathHelpers.InvalidExpression);
-				if (l1 is BTYS) return (SPC700Target.BTYS, MathHelpers.InvalidExpression);
+				if (l1 is AsmSyntax.JNOP) return (SPC700Target.JNOP, MathHelpers.InvalidExpression);
+				if (l1 is AsmSyntax.BTYS) return (SPC700Target.BTYS, MathHelpers.InvalidExpression);
 			} else if (mlen is 2) {
 				char f1 = l1.FastUpper();
 				if (f1 is 'S') {
@@ -897,7 +897,7 @@ unsafe partial class Assembler {
 				}
 			}
 
-			if (l1 is '#') {
+			if (l1 is AsmSyntax.Immediate) {
 				return (SPC700Target.Immediate, ParseOperandSliced(mstr, 1));
 			}
 
@@ -907,11 +907,11 @@ unsafe partial class Assembler {
 					if (mlen is 3) {
 						if (mstr.GetUnchecked(2) is ')') {
 							char fmid = mstr.GetUnchecked(1).FastUpper();
-							if (fmid is 'X') return (SPC700Target.XIndirect, MathHelpers.InvalidExpression);
-							if (fmid is 'Y') return (SPC700Target.YIndirect, MathHelpers.InvalidExpression);
+							if (fmid is AsmSyntax.X) return (SPC700Target.XIndirect, MathHelpers.InvalidExpression);
+							if (fmid is AsmSyntax.Y) return (SPC700Target.YIndirect, MathHelpers.InvalidExpression);
 						}
 					} else if (mlen is 4) {
-						if (mstr.GetUnchecked(1).CiIs('X')) {
+						if (mstr.GetUnchecked(1).CiIs(AsmSyntax.X)) {
 							char* xitest = mstr.Start + 2;
 							char xi1 = *xitest;
 
@@ -931,11 +931,11 @@ unsafe partial class Assembler {
 			// test for indexed variants
 			//
 
-			if (mstr.HasIndexer(IndexTokenSPC700, out char indR, out OperandString indstr)) {
+			if (mstr.HasIndexer(AsmSyntax.IndexerSPC700, out char indR, out OperandString indstr)) {
 				//
 				// test for expr+Y and (expr)+Y
 				//
-				if (indR is YRegister) {
+				if (indR is AsmSyntax.Y) {
 					if (indstr.IsEntirelyParenthesized(out OperandString indSlice)) {
 						return size switch {
 							SizeToken.B => (SPC700Target.DirectPageIndirectY, ParseOperand(indSlice)),
@@ -949,7 +949,7 @@ unsafe partial class Assembler {
 							_ => (SPC700Target.AmbiguousY, ParseOperand(indstr))
 						};
 					}
-				} else if (indR is XRegister) {
+				} else if (indR is AsmSyntax.X) {
 					//
 					// test for expr+X and (expr)+X
 					// the latter is invalid, but we'll parse it for syntax
@@ -977,15 +977,15 @@ unsafe partial class Assembler {
 				// test for expr+X and (expr)+X
 				// the latter is invalid, but we'll parse it for syntax
 				//
-				if (indstr.HasIndexer(IndexTokenSPC700, out indR, out OperandString indSlice)) {
-					if (indR is XRegister) {
+				if (indstr.HasIndexer(AsmSyntax.IndexerSPC700, out indR, out OperandString indSlice)) {
+					if (indR is AsmSyntax.X) {
 						return size switch {
 							SizeToken.B => (SPC700Target.DirectPageIndirectX, ParseOperand(indSlice)),
 							SizeToken.W => (SPC700Target.AbsoluteIndirectIndexedX, ParseOperand(indSlice)),
 							_ => (SPC700Target.AmbiguousIndirectX, ParseOperand(indSlice))
 						};
 
-					} else if (indR is YRegister) {
+					} else if (indR is AsmSyntax.Y) {
 						return (SPC700Target.Invalid, ParseOperand(indSlice));
 					}
 				}
@@ -1014,7 +1014,7 @@ unsafe partial class Assembler {
 			NoTokens(size);
 			WriteOpImplied(opcode);
 
-			if (len is 0 || opstr.OnlyChar.CiIs('A')) {
+			if (len is 0 || opstr.OnlyChar.CiIs(AsmSyntax.A)) {
 				// do nothing
 			} else {
 				InvalidAddressingMode();
@@ -1023,13 +1023,7 @@ unsafe partial class Assembler {
 
 		static bool IsYA(OperandString test) {
 			if (test.Length is 2) {
-				char* yatest = test.Start;
-
-				//if (BitConverter.IsLittleEndian) return AsciiHelpers.TestLowercase(yatest, 'Y', 'A'); 
-
-				if (*yatest is 'Y' or 'y') {
-					return yatest[1] is 'A' or 'a';
-				}
+				return AsciiHelpers.TestUppercase(test.Start, 'Y', 'A');
 			}
 
 			return false;
@@ -1037,12 +1031,10 @@ unsafe partial class Assembler {
 
 		static bool IsPSW(OperandString test) {
 			if (test.Length is 3) {
-				char* yatest = test.Start;
+				char* spwtest = test.Start;
 
-				if (*yatest is 'P' or 'p') {
-					if (yatest[1] is 'S' or 's') {
-						return yatest[2] is 'W' or 'w';
-					}
+				if (spwtest->CiIs('P')) {
+					return AsciiHelpers.TestUppercase(spwtest + 1, 'S', 'W');
 				}
 			}
 

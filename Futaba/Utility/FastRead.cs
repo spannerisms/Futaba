@@ -33,7 +33,7 @@ internal static unsafe class FastRead {
 		for (; reading < end; reading++) {
 			char c = *reading;
 
-			if (c is '"') {
+			if (c is StringDelim) {
 				if (SkipToMatchingQuote(ref reading, end)) continue;
 				break;
 
@@ -71,7 +71,7 @@ internal static unsafe class FastRead {
 		for (; read < end; read++) {
 			c = *read;
 
-			if (c is '"') {
+			if (c is StringDelim) {
 				start = read;
 				return true;
 
@@ -128,7 +128,7 @@ internal static unsafe class FastRead {
 		for (; read < end; read++) {
 			c = *read;
 
-			if (c is '"') {
+			if (c is StringDelim) {
 				span = CharSpanHelpers.CreateSpan(start + 1, read);
 				start = read + 1;
 				return true;
@@ -157,12 +157,13 @@ internal static unsafe class FastRead {
 	}
 
 	internal static bool TestIfColonAndSeparator(char* ptr) {
-		return ptr[0] is CommandSeparator && ColonIsSeparator(ptr);
+		return ptr[0] is AsmSyntax.CommandSeparator && ColonIsSeparator(ptr);
 	}
 
 	internal static bool TestIfCommandEndingToken(char* ptr) {
 		char c = *ptr;
-		return (c is CommandSeparator && ColonIsSeparator(ptr)) || c is CommentChar or NewLine or BadChar;
+		return (c is AsmSyntax.CommandSeparator && ColonIsSeparator(ptr))
+			|| c is AsmSyntax.Comment or NewLine or BadChar;
 	}
 
 	internal static int GetAlphaNumericRunLength(char* start, char* end) {
@@ -307,7 +308,7 @@ internal static unsafe class FastRead {
 	internal static bool TryReadSublabel(scoped ref char* reading, char* end, out CharSpan chunk, out int dots) {
 		char* start = reading;
 
-		dots = CountCharacter(ref start, end, SublabelDelimiter);
+		dots = CountCharacter(ref start, end, AsmSyntax.SublabelDelimiter);
 
 		int length = GetSublabelRunLength(start, end);
 

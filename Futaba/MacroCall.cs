@@ -52,7 +52,7 @@ internal unsafe sealed class MacroCall {
 		for (int i = 0; i < Arity; i++) {
 			CharSpan repv = (string) args[i];
 
-			if (repv is ['"', .. var contents, '"']) {
+			if (repv is [StringDelim, .. var contents, StringDelim]) {
 				repv = contents;
 			}
 

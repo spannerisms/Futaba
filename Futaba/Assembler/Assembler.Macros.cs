@@ -166,7 +166,7 @@ unsafe partial class Assembler {
 
 			SourceLine macroLine = CurrentSourceLine;
 
-			if (CaptureBlock(MACRO, ENDMACRO, MACRO) is StringBuilder macroBody) {
+			if (CaptureBlock(Directives.MACRO, Directives.ENDMACRO, Directives.MACRO) is StringBuilder macroBody) {
 				if (getMacro is not null) {
 					Error("A macro with this name already exists");
 				} else {

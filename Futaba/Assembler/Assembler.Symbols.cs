@@ -436,7 +436,7 @@ unsafe partial class Assembler {
 						return;
 					}
 				} else {
-					Error(MsgInfo.MustBeResolvedNow(PILING));
+					Error(MsgInfo.MustBeResolvedNow(Directives.PILING));
 					return;
 				}
 			} else {
@@ -518,7 +518,7 @@ unsafe partial class Assembler {
 	}
 
 	private bool TryReadAnyLabelName([NotNullWhen(true)] out string? fullName, [NotNullWhen(true)] out string? chunkName, out int depth) {
-		if (*_reading is SublabelDelimiter) {
+		if (*_reading is AsmSyntax.SublabelDelimiter) {
 			if (TryReadSublabelName(out chunkName, out depth)) {
 				return TryFullyExpandLabelName(depth, chunkName, out fullName);
 			}
@@ -537,7 +537,7 @@ unsafe partial class Assembler {
 	}
 
 	private bool TryReadInlineSymbolReference([NotNullWhen(true)] out string? fullName) {
-		if (*_reading is SublabelDelimiter) {
+		if (*_reading is AsmSyntax.SublabelDelimiter) {
 			if (TryReadSublabelReference(out CharSpan chunkName, out int depth)) {
 				return TryFullyExpandLabelName(depth, chunkName, out fullName);
 			} else {
@@ -570,7 +570,7 @@ unsafe partial class Assembler {
 	}
 
 	private bool TryReadSublabelName([NotNullWhen(true)] out string? chunkName, out int depth) {
-		depth = FastRead.CountCharacter(ref _reading, _fileEnd, SublabelDelimiter);
+		depth = FastRead.CountCharacter(ref _reading, _fileEnd, AsmSyntax.SublabelDelimiter);
 
 		CharSpan sublabelname = FastRead.ReadAlphaNumeric(ref _reading, _fileEnd);
 
@@ -658,7 +658,7 @@ unsafe partial class Assembler {
 	private void GenerateBuoy() {
 		int backDepth = FastRead.CountCharacter(ref _reading, _fileEnd, '^');
 
-		if (*_reading is not SublabelDelimiter) {
+		if (*_reading is not AsmSyntax.SublabelDelimiter) {
 			UnexpectedCharacter();
 			AbortCommand();
 			return;
@@ -714,7 +714,7 @@ unsafe partial class Assembler {
 			} else {
 				var temp = _nameHierarchy.AsSpan(0, depth);
 
-				fullName = $"{string.Join('.', temp)}.{name}";
+				fullName = $"{string.Join(AsmSyntax.SublabelDelimiter, temp)}.{name}";
 			}
 
 			//ValidateLabelNameLength(name);

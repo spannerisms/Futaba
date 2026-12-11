@@ -121,7 +121,7 @@ unsafe partial class Assembler {
 
 		_reading = read;
 
-		if (*read is CommentChar) {
+		if (*read is AsmSyntax.Comment) {
 			FastRead.ReadUntilLineEnd(ref _reading, _fileEnd);
 		} else {
 			AbortCommand();
@@ -247,7 +247,7 @@ unsafe partial class Assembler {
 
 		} else {
 			_reading += 2;
-			if (TryGetAllocatedDataStatement(PILE, out int size)) {
+			if (TryGetAllocatedDataStatement(Directives.PILE, out int size)) {
 				bool more;
 
 				bool pileOverflow = false;
@@ -317,7 +317,7 @@ unsafe partial class Assembler {
 		IExpressionReturn ploperand = ParseOperand(plopAddressArg);
 
 		if (!ploperand.Resolved) {
-			Error(MsgInfo.MustBeResolvedNow(PLOP));
+			Error(MsgInfo.MustBeResolvedNow(Directives.PLOP));
 			AbortCommand();
 			return;
 		}
@@ -326,7 +326,7 @@ unsafe partial class Assembler {
 
 		if (!DemandRomAddress(plopAddress)) return;
 
-		if (TryGetAllocatedDataStatement(PLOP, out int size)) {
+		if (TryGetAllocatedDataStatement(Directives.PLOP, out int size)) {
 			int plopOffset = GetOffsetFromAddress(plopAddress);
 
 			bool more;
@@ -425,7 +425,7 @@ unsafe partial class Assembler {
 		}
 
 		if (AdvanceOverWhitespace()) {
-			Error($"Missing argument for {INCBIN}");
+			Error($"Missing argument for {Directives.INCBIN}");
 			AbortCommand();
 			return;
 		}
@@ -442,8 +442,7 @@ unsafe partial class Assembler {
 
 			string pathString;
 
-			// test for string
-			if (c is '"') {
+			if (c is StringDelim) {
 				if (!FastRead.SkipToMatchingQuote(ref pread, pend)) {
 					Error(MsgInfo.UnclosedString); // honestly I don't see how this could happen
 					continue;
@@ -690,7 +689,7 @@ unsafe partial class Assembler {
 				if (newBank.Resolved) {
 					Provenance = (((byte) newBank.ValueInt32) << 16) | address;
 				} else {
-					Error(MsgInfo.MustBeResolvedNow(REBANK));
+					Error(MsgInfo.MustBeResolvedNow(Directives.REBANK));
 				}
 
 				FinishCommand();
@@ -712,23 +711,23 @@ unsafe partial class Assembler {
 		bool random = false;
 
 		switch (filltype) {
-			case BYTE:
+			case Directives.BYTE:
 				fillwordsize = 1;
 				break;
 
-			case WORD:
+			case Directives.WORD:
 				fillwordsize = 2;
 				break;
 
-			case LONG:
+			case Directives.LONG:
 				fillwordsize = 3;
 				break;
 
-			case DOUBLE:
+			case Directives.DOUBLE:
 				fillwordsize = 4;
 				break;
 
-			case RANDOM:
+			case Directives.RANDOM:
 				fillwordsize = 1;
 				random = true;
 				break;
@@ -739,7 +738,7 @@ unsafe partial class Assembler {
 				return;
 
 			default:
-				Error(BadFillCommand, $"\"{filltype}\" is not a valid fill type. Legal values are: {BYTE}, {WORD}, {LONG}, {DOUBLE}, {RANDOM}");
+				Error(BadFillCommand, $"\"{filltype}\" is not a valid fill type. Legal values are: {Directives.BYTE}, {Directives.WORD}, {Directives.LONG}, {Directives.DOUBLE}, {Directives.RANDOM}");
 				AbortCommand();
 				return;
 		}
@@ -760,7 +759,7 @@ unsafe partial class Assembler {
 		int blockSize = 0;
 
 		switch (fillmode) {
-			case SIZE:
+			case Directives.SIZE:
 				fillModeExpression = ParseOperand(fillModeExpr, SymbolContext.Default);
 
 				if (validFill = fillModeExpression.Resolved) {
@@ -776,7 +775,7 @@ unsafe partial class Assembler {
 
 				break;
 
-			case COUNT:
+			case Directives.COUNT:
 				fillModeExpression = ParseOperand(fillModeExpr, SymbolContext.Default);
 
 				if (validFill = fillModeExpression.Resolved) {
@@ -792,7 +791,7 @@ unsafe partial class Assembler {
 
 				break;
 
-			case UNTIL:
+			case Directives.UNTIL:
 				fillModeExpression = ParseOperand(fillModeExpr, SymbolContext.Provenance);
 
 				if (validFill = fillModeExpression.Resolved) {
@@ -808,7 +807,7 @@ unsafe partial class Assembler {
 							validFill = false;
 
 							if (blockSize < 0) {
-								Warning($"Target for {UNTIL} has already been passed.");
+								Warning($"Target for {Directives.UNTIL} has already been passed.");
 							}
 						}
 					}
@@ -818,7 +817,7 @@ unsafe partial class Assembler {
 
 				break;
 
-			case ALIGN:
+			case Directives.ALIGN:
 				fillModeExpression = ParseOperand(fillModeExpr, SymbolContext.RomAddress);
 
 				if (validFill = fillModeExpression.Resolved) {
@@ -843,7 +842,7 @@ unsafe partial class Assembler {
 
 				break;
 
-			case ARRANGE:
+			case Directives.ARRANGE:
 				fillModeExpression = ParseOperand(fillModeExpr, SymbolContext.Provenance);
 
 				if (validFill = fillModeExpression.Resolved) {
@@ -869,7 +868,7 @@ unsafe partial class Assembler {
 				break;
 
 			default:
-				Error(BadFillCommand, $"\"{fillmode}\" is not a valid fill mode. Legal values are: {SIZE}, {COUNT}, {UNTIL}, {ALIGN}, {ARRANGE}");
+				Error(BadFillCommand, $"\"{fillmode}\" is not a valid fill mode. Legal values are: {Directives.SIZE}, {Directives.COUNT}, {Directives.UNTIL}, {Directives.ALIGN}, {Directives.ARRANGE}");
 				AbortCommand();
 				return;
 		}
@@ -1099,7 +1098,7 @@ unsafe partial class Assembler {
 					return true;
 
 				case "bar":
-					contents = LongBar;
+					contents = Directives.LongBar;
 					return true;
 
 				case "site":
@@ -1206,7 +1205,7 @@ unsafe partial class Assembler {
 					IExpressionReturn exprChunk = ParseOperand(printChunk);
 
 					if (!exprChunk.Resolved) {
-						Warning($"Unresolved expression in {PRINTF} at index {formatObjects.Count}");
+						Warning($"Unresolved expression in {Directives.PRINTF} at index {formatObjects.Count}");
 					}
 
 					formatObjects.Add(exprChunk);
@@ -1258,7 +1257,7 @@ unsafe partial class Assembler {
 
 				switch (c) {
 					// skip over comments
-					case ';':
+					case AsmSyntax.Comment:
 						FastRead.ReadUntilLineEnd(ref _reading, _fileEnd);
 						continue;
 
@@ -1271,7 +1270,7 @@ unsafe partial class Assembler {
 						}
 						continue;
 
-					case '!':
+					case AsmSyntax.VarToken:
 						DeclareVariable();
 						continue;
 
@@ -1279,7 +1278,7 @@ unsafe partial class Assembler {
 						InvokeMacro();
 						continue;
 
-					case '.':
+					case AsmSyntax.SublabelDelimiter:
 						if (TryReadSublabelName(out string? chunkName, out int depth)) {
 							UpdateHierarchy(chunkName, depth);
 
@@ -1354,7 +1353,7 @@ unsafe partial class Assembler {
 							_reading = peeking + 2;
 							TryToAllocate(new string(labelName));
 
-						} else if (labelName.MatchesIgnoreCase(ALLOCATE)) {
+						} else if (labelName.MatchesIgnoreCase(Directives.ALLOCATE)) {
 							if (!DemandSpaceWithError()) continue;
 
 							sizedBlock = false;
@@ -1432,12 +1431,12 @@ unsafe partial class Assembler {
 									_nextAllocBlockStart = blockEnd;
 								}
 							}
-						} else if (labelName.MatchesIgnoreCase(ENDALLOCATE)) {
+						} else if (labelName.MatchesIgnoreCase(Directives.ENDALLOCATE)) {
 							FinishCommand();
 							return;
 
-						} else if (labelName.MatchesIgnoreCase(SKIP)) {
-							if (TryReadRestAsExpression(SKIP, SymbolContext.Provenance, out IExpressionReturn skipSize)) {
+						} else if (labelName.MatchesIgnoreCase(Directives.SKIP)) {
+							if (TryReadRestAsExpression(Directives.SKIP, SymbolContext.Provenance, out IExpressionReturn skipSize)) {
 								AdvanceAllocation(skipSize.ValueInt32);
 							}
 
@@ -1734,7 +1733,7 @@ unsafe partial class Assembler {
 	private void Directive_IF() {
 		if (!DemandSpaceWithError()) return;
 
-		if (TryReadRestAsExpression(IFDIRECTIVE, SymbolContext.Default, out var ifval)) {
+		if (TryReadRestAsExpression(Directives.IF, SymbolContext.Default, out var ifval)) {
 			_scopeChain = new IfLink(_scopeChain);
 
 			if (ifval.Value.IsFalse()) {
@@ -1752,18 +1751,18 @@ unsafe partial class Assembler {
 			// so save the start of the command, in case it's an ENDIF
 			char* reading = _reading;
 			if (CaptureLineShort(out CharSpan blockLine)) {
-				if (blockLine.BeginsWithIgnoreCaseAndSpace(IFDIRECTIVE)) {
+				if (blockLine.BeginsWithIgnoreCaseAndSpace(Directives.IF)) {
 					CaptureLineContinue();
 					AbortIfBlock(); // this will also skip any ELSE inherently
 
-				} else if (blockLine.BeginsWithIgnoreCaseAndSpaceOrEnd(ELSEDIRECTIVE, out bool loneElse)) {
+				} else if (blockLine.BeginsWithIgnoreCaseAndSpaceOrEnd(Directives.ELSE, out bool loneElse)) {
 					if (!loneElse) {
 						Error(MsgInfo.CommandGarbage);
 					}
 					CaptureLineContinue();
 					return;
 
-				} else if (blockLine.BeginsWithIgnoreCaseAndSpaceOrEnd(ENDIF, out _)) {
+				} else if (blockLine.BeginsWithIgnoreCaseAndSpaceOrEnd(Directives.ENDIF, out _)) {
 					_reading = reading;
 					return;
 				}
@@ -1794,7 +1793,7 @@ unsafe partial class Assembler {
 	}
 
 	private void AbortIfBlock() {
-		AbortBlock(IFDIRECTIVE, ENDIF, MsgInfo.UnclosedIf);
+		AbortBlock(Directives.IF, Directives.ENDIF, MsgInfo.UnclosedIf);
 	}
 
 	private void Directive_ELSE() {
@@ -1807,13 +1806,13 @@ unsafe partial class Assembler {
 			}
 		}
 
-		Error($"Unexpected {ELSEDIRECTIVE}");
+		Error($"Unexpected {Directives.ELSE}");
 		AbortCommand();
 	}
 
 	private void Directive_ENDIF() {
 		if (_scopeChain is not IfLink chain) {
-			Error($"Unexpected {ENDIF}");
+			Error($"Unexpected {Directives.ENDIF}");
 			AbortCommand();
 		} else {
 			_scopeChain = chain.Parent;
@@ -1824,7 +1823,7 @@ unsafe partial class Assembler {
 	private void Directive_REPEAT() {
 		if (!DemandSpaceWithError()) return;
 
-		if (TryReadRestAsExpression(REPEAT, SymbolContext.Default, out var repCount)) {
+		if (TryReadRestAsExpression(Directives.REPEAT, SymbolContext.Default, out var repCount)) {
 			int count = repCount.ValueInt32;
 
 			if (count != repCount.Value) {
@@ -1849,7 +1848,7 @@ unsafe partial class Assembler {
 
 	private void Directive_ENDREPEAT() {
 		if (_scopeChain is not RepeatLink chain) {
-			Error($"Unexpected {ENDREPEAT}");
+			Error($"Unexpected {Directives.ENDREPEAT}");
 			AbortCommand();
 
 		} else {
@@ -1865,7 +1864,7 @@ unsafe partial class Assembler {
 	}
 
 	private void AbortRepeatBlock() {
-		AbortBlock(REPEAT, ENDREPEAT, MsgInfo.UnclosedRepeat);
+		AbortBlock(Directives.REPEAT, Directives.ENDREPEAT, MsgInfo.UnclosedRepeat);
 	}
 
 	private protected virtual void Directive_MMC() {

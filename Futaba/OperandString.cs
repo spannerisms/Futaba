@@ -268,7 +268,7 @@ internal unsafe readonly struct OperandString {
 	}
 
 	public bool TestIfVariable() {
-		return *_start is '!' && FastRead.IsVariableName(AsSpan(1));
+		return *_start is AsmSyntax.VarToken && FastRead.IsVariableName(AsSpan(1));
 	}
 
 	public void Deconstruct(out char* start, out char* end) {
