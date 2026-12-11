@@ -247,104 +247,85 @@ public static class RomHeader {
 	/// Note that this method does not insert complementary values anywhere
 	/// to ensure the checksum remains valid if the value is reinserted.
 	/// </remarks>
-	/// <param name="data">The collection of bytes to checksum</param>
-	/// <returns>A 16-bit checksum</returns>
-	public static ushort CalculateChecksum(byte[] data) {
-		unsafe {
-			fixed (byte* baseptr = data) {
-				return CalculateChecksum(baseptr, data.Length);
-			}
-		}
-	}
-
-	/// <inheritdoc cref="CalculateChecksum(byte[])"/>
+	/// <param name="data">The collection of bytes to checksum.</param>
+	/// <returns>A 16-bit checksum.</returns>
 	public static ushort CalculateChecksum(ReadOnlySpan<byte> data) {
-		unsafe {
-			fixed (byte* baseptr = data) {
-				return CalculateChecksum(baseptr, data.Length);
-			}
-		}
-	}
-
-	internal static unsafe ushort CalculateChecksum(byte* baseptr, int fullsize) {
-		Debug.Assert(fullsize >= 0);
-
-		if (fullsize < 1) {
+		if (data.Length < 1) {
 			return 0;
 		}
 
 		// get the nearest power of 2 less than or equal to the full size
-		int mainChunkSize = 1 << BitOperations.Log2((uint) fullsize);
+		int mainChunkSize = 1 << BitOperations.Log2((uint) data.Length);
 
-		ushort sum = SumChunk(baseptr, mainChunkSize);
+		ushort sum = SumChunk(data[..mainChunkSize]);
 
 		// if we've summed every byte, we're done
-		if (mainChunkSize == fullsize) {
+		if (mainChunkSize == data.Length) {
 			return sum;
 		}
 
 		// otherwise, we need to repeatedly sum over the final segment
 		// until we've summed a number of bytes equal to the main chunk size again
-		byte* remainderPointer = baseptr + mainChunkSize;
+		data = data[mainChunkSize..];
 
-		int remaining = fullsize - mainChunkSize;
-		var (remQ, remR) = Math.DivRem(mainChunkSize, remaining);
+		var (remQ, remR) = Math.DivRem(mainChunkSize, data.Length);
 
 		// sum of the remaining chunk, with as many copies as needed
-		sum += (ushort) (remQ * SumChunk(remainderPointer, remaining));
+		sum += (ushort) (remQ * SumChunk(data));
 
 		// last tiny slice if needed
 		if (remR > 0) {
-			sum += SumChunk(remainderPointer, remR);
+			sum += SumChunk(data[..remR]);
 		}
 
 		return sum;
 
 		//////////////////////////////////////////////////////////////////
 
-		static ushort SumChunk(byte* ptr, int sumCount) {
+		static ushort SumChunk(ReadOnlySpan<byte> romChunk) {
 			ushort retsum = 0;
 
+			int i = 0;
+
 			if (Vector512.IsHardwareAccelerated) {
-				for (; sumCount >= Vector512<byte>.Count; sumCount -= Vector512<byte>.Count) {
-					var chunk = Vector512.Load(ptr);
+				Vector512<ushort> accum = Vector512<ushort>.Zero;
 
+				for (; i <= romChunk.Length - Vector512<byte>.Count; i += Vector512<byte>.Count) {
+					var chunk = Vector512.Create(romChunk.Slice(i, Vector512<byte>.Count));
 					var (chunk1, chunk2) = Vector512.Widen(chunk);
-					retsum += Vector512.Sum(chunk1);
-					retsum += Vector512.Sum(chunk2);
-
-					ptr += Vector512<byte>.Count;
+					accum += chunk1 + chunk2;
 				}
+
+				retsum += Vector512.Sum(accum);
 			}
 
 			if (Vector256.IsHardwareAccelerated) {
-				for (; sumCount >= Vector256<byte>.Count; sumCount -= Vector256<byte>.Count) {
-					var chunk = Vector256.Load(ptr);
+				Vector256<ushort> accum = Vector256<ushort>.Zero;
 
+				for (; i <= romChunk.Length - Vector256<byte>.Count; i += Vector256<byte>.Count) {
+					var chunk = Vector256.Create(romChunk.Slice(i, Vector256<byte>.Count));
 					var (chunk1, chunk2) = Vector256.Widen(chunk);
-					retsum += Vector256.Sum(chunk1);
-					retsum += Vector256.Sum(chunk2);
-
-					ptr += Vector256<byte>.Count;
+					accum += chunk1 + chunk2;
 				}
+
+				retsum += Vector256.Sum(accum);
 			}
 
 			if (Vector128.IsHardwareAccelerated) {
-				for (; sumCount >= Vector128<byte>.Count; sumCount -= Vector128<byte>.Count) {
-					var chunk = Vector128.Load(ptr);
+				Vector128<ushort> accum = Vector128<ushort>.Zero;
 
+				for (; i <= romChunk.Length - Vector128<byte>.Count; i += Vector128<byte>.Count) {
+					var chunk = Vector128.Create(romChunk.Slice(i, Vector128<byte>.Count));
 					var (chunk1, chunk2) = Vector128.Widen(chunk);
-					retsum += Vector128.Sum(chunk1);
-					retsum += Vector128.Sum(chunk2);
-
-					ptr += Vector128<byte>.Count;
+					accum += chunk1 + chunk2;
 				}
+
+				retsum += Vector128.Sum(accum);
 			}
 
 			// vector fall back and also covers any remainder
-			for (; sumCount > 0; sumCount--) {
-				retsum += *ptr;
-				ptr++;
+			foreach (byte b in romChunk[i..]) {
+				retsum += b;
 			}
 
 			return retsum;

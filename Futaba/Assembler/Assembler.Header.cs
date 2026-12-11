@@ -203,7 +203,7 @@ unsafe partial class Assembler {
 		complementPointer[1] = 0xBEBE;
 		complementPointer[0] = 0x4141;
 
-		ushort sum = RomHeader.CalculateChecksum(_romPtr, CurrentRomSize);
+		ushort sum = RomHeader.CalculateChecksum(new ReadOnlySpan<byte>(_romPtr, CurrentRomSize));
 
 		complementPointer[1] = sum;
 		complementPointer[0] = (ushort) ~sum;
