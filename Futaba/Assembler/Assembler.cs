@@ -208,18 +208,6 @@ public unsafe abstract partial class Assembler : IDisposable {
 	}
 
 	/// <summary>
-	/// Gets or sets whether the assembler operates in incremental mode,
-	/// allowing it to detect and raise events about file changes.
-	/// </summary>
-	public bool Incremental {
-		get;
-		set {
-			ThrowIfAssembling();
-			field = value;
-		}
-	}
-
-	/// <summary>
 	/// Creates a new assembler object using the given file as its entry point.
 	/// </summary>
 	private protected Assembler(string entry) {

@@ -541,7 +541,7 @@ internal sealed class ManifestContainer : ManifestFile {
 			ErrOut = null;
 		}
 
-		Incremental = Assembler.Incremental = GetBoolOrDefault("incremental", false, out _);
+		Incremental = GetBoolOrDefault("incremental", false, out _);
 
 		_assemblerNeedsUpdating = false;
 	}
