@@ -725,7 +725,7 @@ internal sealed class ManifestContainer : ManifestFile {
 					}
 
 					if (_symbols.ContainsKey(symName)) {
-						ManifestWarning($"Ignoring uplicate declaration for symbol {symName}.", lineNum);
+						ManifestWarning($"Ignoring duplicate declaration for symbol {symName}.", lineNum);
 						continue;
 					}
 
