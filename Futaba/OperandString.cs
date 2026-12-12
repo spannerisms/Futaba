@@ -281,5 +281,5 @@ internal unsafe readonly struct OperandString {
 	public static implicit operator CharSpan(OperandString a) => CharSpanHelpers.CreateSpanUnchecked(a._start, a._end);
 	public static explicit operator string(OperandString a) => new(a._start, 0, a.Length);
 
-	public StringSplitter GetEnumerator() => new(this);
+	public StringSplitter GetEnumerator() => StringSplitter.CreateEnumerator(this);
 }

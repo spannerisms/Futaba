@@ -177,4 +177,8 @@ internal unsafe struct StringSplitter {
 			return false;
 		}
 	}
+
+	public static StringSplitter CreateEnumerator(OperandString item) {
+		return new(item.Start - 1, item.End);
+	}
 }
