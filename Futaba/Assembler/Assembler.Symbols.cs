@@ -29,6 +29,7 @@ unsafe partial class Assembler {
 	/// <returns><see langword="true"/> if the symbol is found; otherwise <see langword="false"/>.</returns>
 	/// <inheritdoc cref="ThrowIfAssembling()" path="//remarks|//exception"/>
 	public bool TryGetSymbol(string name, [NotNullWhen(true)] out Symbol? symbol) {
+		ThrowIfAssembling();
 		return _symbols.TryGetValue(name, out symbol);
 	}
 
@@ -40,6 +41,7 @@ unsafe partial class Assembler {
 	/// <returns><see langword="true"/> if the variable is found; otherwise <see langword="false"/>.</returns>
 	/// <inheritdoc cref="ThrowIfAssembling()" path="//remarks|//exception"/>
 	public bool TryGetVariable(string name, [NotNullWhen(true)] out Variable? variable) {
+		ThrowIfAssembling();
 		return _variables.TryGetValue(name, out variable);
 	}
 
